@@ -406,7 +406,50 @@ def import_shared(data):
         notify(f"Не получилось: {exc}", "Чеки")
 
 
+def import_from_food(data):
+    """A receipt confirmed in «Еда»: keep it here too, with its original, without asking Claude again."""
+    import shutil  # pylint: disable=import-outside-toplevel
+    ref = data.get("receipt_id")
+    if not ref:
+        return {"skipped": "нет id"}
+    refs = {r for r in (ref, data.get("url")) if r}
+    existing = next((d for d in STORE.list(limit=5000)[0] if d.get("source_ref") in refs), None)
+    total = to_float(data.get("total"))
+    date = iso_date(data.get("date")) or datetime.date.today().isoformat()
+    store = (data.get("store") or "").strip() or "Магазин"
+    if existing or STORE.find_duplicate(vendor=store, doc_date=date, total=total):
+        return {"skipped": "уже есть"}
+    rel, digest = None, None
+    src = os.path.join(MEDIA_ROOT, data["file"]) if data.get("file") else None
+    if src and os.path.isfile(src) and os.path.realpath(src).startswith(os.path.realpath(MEDIA_ROOT)):
+        with open(src, "rb") as fh:
+            content = fh.read()
+        digest = hashlib.sha256(content).hexdigest()
+        if STORE.find_duplicate(file_hash=digest):
+            return {"skipped": "уже есть"}
+        rel = save_file(content, src.rsplit(".", 1)[-1].lower())
+    elif data.get("url"):
+        try:
+            from reader import pairzon_doc, http_get  # pylint: disable=import-outside-toplevel
+            _b, _c, final = http_get(data["url"])
+            doc = pairzon_doc(final)
+            if doc is not None:
+                raw = json.dumps(doc, ensure_ascii=False).encode()
+                digest = hashlib.sha256(raw).hexdigest()
+                rel = save_file(raw, "json")
+        except Exception as exc:  # pylint: disable=broad-except
+            log.info("food receipt original: %s", exc)
+    items = [{"he": i.get("he"), "ru": i.get("ru"), "qty": i.get("qty"), "unit": i.get("unit"), "price": i.get("price"),
+              "code": i.get("code"), "food": i.get("food"), "tech": 0} for i in data.get("items") or []]
+    doc_id = STORE.add({"kind": "receipt", "vendor": store, "category": "Продукты", "doc_date": date, "total": total,
+                        "currency": "ILS", "file": rel, "file_hash": digest, "source": "из «Еды»",
+                        "source_ref": data.get("url") or ref, "food_sent": 1}, items)
+    return {"doc_id": doc_id}
+
+
 def jarvis_action(action, data):
+    if action == "import_from_food":
+        return import_from_food(data)
     if action == "upload":
         threading.Thread(target=import_shared, args=(data,), daemon=True).start()
         return {"accepted": True}
