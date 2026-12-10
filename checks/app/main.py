@@ -40,6 +40,7 @@ STATIC = os.path.join(os.path.dirname(__file__), "static")
 STORE = None
 HA = None
 READER = None
+TOKEN = None
 
 DEFAULT_SETTINGS = {"food_forward": True, "warranty_days_before": 30, "notify": True}
 
@@ -205,7 +206,7 @@ def forward_to_food(doc_id):
     doc = STORE.get(doc_id)
     receipt = {"id": f"checks-{doc_id}", "store": doc["vendor"], "date": doc["doc_date"], "total": doc["total"],
                "items": [{"he": i["name_he"], "ru": i["name_ru"], "qty": i["qty"], "price": i["price"], "code": i["code"],
-                          "unit": i["unit"] or "шт"} for i in doc["items"]]}
+                          "unit": i["unit"] or "шт"} for i in doc["items"] if i.get("food") != 0]}
     try:
         HA.fire_event("jarvis_food_request", {"action": "import_receipt", "request_id": f"checks-{doc_id}",
                                               "receipt": receipt})
@@ -339,10 +340,17 @@ def warranty_check():
 
 
 def background():
-    last_mail, last_day = 0, None
+    last_mail, last_day, share_done = 0, None, False
     while True:
         try:
             if HA is not None and HA.connected.is_set():
+                if not share_done:
+                    share_done = True
+                    try:
+                        ensure_share_automation()
+                    except Exception as exc:  # pylint: disable=broad-except
+                        log.warning("share automation: %s", exc)
+                        STORE.meta_set("share_state", {"ok": False, "error": str(exc), "checked": now_iso()})
                 if time.time() - last_mail > 300:
                     last_mail = time.time()
                     try:
@@ -397,7 +405,84 @@ def doc_short(d, items=None):
                                   "reimburse", "person")} | ({"items": items} if items else {})
 
 
+SHARE_AUTOMATION = "jarvis_checks_share"
+
+
+def share_webhook_id():
+    wid = STORE.meta_get("share_webhook")
+    if not wid:
+        wid = "checks-" + hashlib.sha256(os.urandom(32)).hexdigest()[:32]
+        STORE.meta_set("share_webhook", wid)
+    return wid
+
+
+def ensure_share_automation():
+    """The phone's share sheet posts to an HA webhook; this automation hands the file to the app."""
+    import urllib.request  # pylint: disable=import-outside-toplevel
+    wid = share_webhook_id()
+    fields = ("file", "name", "url", "text", "type")
+    config = {
+        "id": SHARE_AUTOMATION, "alias": "Чеки: приём с телефона (Поделиться)",
+        "description": "Создано приложением «Чеки». Ярлык iPhone «Чек в Джарвис» шлёт сюда фото, PDF или ссылку.",
+        "mode": "queued", "max": 10, "trace": {"stored_traces": 1},
+        "triggers": [{"trigger": "webhook", "webhook_id": wid, "allowed_methods": ["POST"], "local_only": False}],
+        "actions": [{"event": "jarvis_checks_request", "event_data": {
+            "action": "upload", **{f: "{{ trigger.json.%s | default('') }}" % f for f in fields}}}],
+    }
+    req = urllib.request.Request(f"http://supervisor/core/api/config/automation/config/{SHARE_AUTOMATION}",
+                                 data=json.dumps(config).encode(), method="POST",
+                                 headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        resp.read()
+    STORE.meta_set("share_state", {"ok": True, "checked": now_iso()})
+
+
+def share_url():
+    try:
+        cfg = HA.request({"type": "get_config"})
+    except Exception:  # pylint: disable=broad-except
+        cfg = {}
+    base = (cfg.get("external_url") or cfg.get("internal_url") or "").rstrip("/")
+    return {"url": f"{base or 'https://ТВОЙ-АДРЕС-HA'}/api/webhook/{share_webhook_id()}",
+            "external": bool(cfg.get("external_url"))}
+
+
+def import_shared(data):
+    """Something shared from the phone: a link, text, a picture or a PDF (base64)."""
+    import base64  # pylint: disable=import-outside-toplevel
+    try:
+        url = (data.get("url") or "").strip()
+        found = re.search(r"https?://\S+", url)
+        url = found.group(0) if found else ""
+        text = (data.get("text") or "").strip()
+        raw = (data.get("file") or "").strip()
+        content = base64.b64decode(raw + "=" * (-len(raw) % 4)) if raw else b""
+        if content and content[:8].lower().startswith((b"http://", b"https://")):
+            url, content = content.decode("utf-8", "replace").strip(), b""
+        if not url and re.match(r"https?://", text):
+            url, text = text, ""
+        if url:
+            res = import_link(url, "с телефона")
+        elif content:
+            res = import_file(content, data.get("type") or "", data.get("name") or "", "с телефона")
+        elif text:
+            res = import_text(text, "с телефона")
+        else:
+            raise ValueError("пустая посылка — ярлык ничего не передал")
+        d = res["doc"]
+        msg = (f"Уже есть: {d['vendor']} {d['total'] or ''} ₪" if res.get("duplicate") else
+               f"{KINDS.get(d['kind'], '')}: {d['vendor']} · {d['total'] or '?'} ₪ · {d['doc_date']}"
+               + (" · ушло в «Еду»" if res.get("food") == "sent" else ""))
+        notify(msg, "Чек сохранён")
+    except Exception as exc:  # pylint: disable=broad-except
+        log.exception("shared import")
+        notify(f"Не получилось: {exc}", "Чеки")
+
+
 def jarvis_action(action, data):
+    if action == "upload":
+        threading.Thread(target=import_shared, args=(data,), daemon=True).start()
+        return {"accepted": True}
     if action == "search":
         docs, matches = STORE.list(q=data.get("query") or "", limit=10)
         return {"found": len(docs), "docs": [doc_short(d, [f"{i['name_ru'] or i['name_he']} — {i['price']} ₪"
@@ -498,6 +583,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/settings":
                 opt = options()
                 return self._send(200, {"settings": get_settings(), "mail": STORE.meta_get("mail_state", {"state": "off"}),
+                                        "share": share_url() if HA else None, "share_state": STORE.meta_get("share_state"),
                                         "mail_user": opt.get("imap_user") or "", "fts": STORE.fts,
                                         "ha": bool(HA and HA.connected.is_set())})
             if url.path == "/api/export.csv":
@@ -547,9 +633,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if url.path == "/api/doc/translate":
                 doc = STORE.get(int(data["id"]))
-                names = READER.translate([i["name_he"] for i in doc["items"] if i["name_he"] and not i["name_ru"]])
+                names = READER.translate([i["name_he"] for i in doc["items"] if i["name_he"] and (data.get("all") or not i["name_ru"])])
                 for i in doc["items"]:
-                    i["name_ru"] = i["name_ru"] or names.get(i["name_he"], "")
+                    ru = names.get(i["name_he"], "")
+                    if ru:
+                        i["food"] = 0 if ru.startswith("!") else 1
+                    i["name_ru"] = i["name_ru"] or ru.lstrip("!").strip()
                 STORE.set_items(doc["id"], doc["items"])
                 return self._send(200, STORE.get(doc["id"]))
             if url.path == "/api/doc/food":
@@ -575,7 +664,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global STORE, HA, READER  # pylint: disable=global-statement
+    global STORE, HA, READER, TOKEN  # pylint: disable=global-statement
     os.makedirs(DATA_DIR, exist_ok=True)
     STORE = Store(os.path.join(DATA_DIR, "checks.db"))
     token = os.environ.get("SUPERVISOR_TOKEN")
@@ -585,6 +674,7 @@ def main():
                 token = fh.read().strip()
         except OSError:
             token = None
+    TOKEN = token
     if token:
         HA = HAClient(token, on_event=on_jarvis_event, event_type="jarvis_checks_request")
         threading.Thread(target=HA.run_forever, daemon=True).start()

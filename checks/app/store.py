@@ -48,6 +48,9 @@ class Store:
                 CREATE INDEX IF NOT EXISTS items_doc ON items(doc_id);
                 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
             """)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
+            if "food" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN food INTEGER")
             try:
                 conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(body, doc_id UNINDEXED, "
                              "tokenize='unicode61 remove_diacritics 2')")
@@ -80,9 +83,9 @@ class Store:
                                [doc[k] for k in DOC_FIELDS])
             doc_id = cur.lastrowid
             for it in items:
-                conn.execute("INSERT INTO items(doc_id, name_he, name_ru, qty, unit, price, code) VALUES (?,?,?,?,?,?,?)",
+                conn.execute("INSERT INTO items(doc_id, name_he, name_ru, qty, unit, price, code, food) VALUES (?,?,?,?,?,?,?,?)",
                              (doc_id, it.get("he"), it.get("ru"), it.get("qty"), it.get("unit"), it.get("price"),
-                              it.get("code")))
+                              it.get("code"), it.get("food")))
             self._index(conn, doc_id)
         return doc_id
 
@@ -99,9 +102,9 @@ class Store:
         with self.lock, self.db() as conn:
             conn.execute("DELETE FROM items WHERE doc_id=?", (doc_id,))
             for it in items:
-                conn.execute("INSERT INTO items(doc_id, name_he, name_ru, qty, unit, price, code) VALUES (?,?,?,?,?,?,?)",
+                conn.execute("INSERT INTO items(doc_id, name_he, name_ru, qty, unit, price, code, food) VALUES (?,?,?,?,?,?,?,?)",
                              (doc_id, it.get("he") or it.get("name_he"), it.get("ru") or it.get("name_ru"),
-                              it.get("qty"), it.get("unit"), it.get("price"), it.get("code")))
+                              it.get("qty"), it.get("unit"), it.get("price"), it.get("code"), it.get("food")))
             self._index(conn, doc_id)
 
     def delete(self, doc_id):
@@ -130,7 +133,7 @@ class Store:
                 return None
             doc = dict(row)
             doc["items"] = [dict(r) for r in conn.execute(
-                "SELECT id, name_he, name_ru, qty, unit, price, code FROM items WHERE doc_id=? ORDER BY id", (doc_id,))]
+                "SELECT id, name_he, name_ru, qty, unit, price, code, food FROM items WHERE doc_id=? ORDER BY id", (doc_id,))]
         doc.pop("raw", None)
         return doc
 

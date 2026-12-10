@@ -112,6 +112,19 @@
       <div class="set"><label for="s_notify">Уведомления на телефон</label><input type="checkbox" id="s_notify"></div>
       <div class="set"><label for="s_wdays">Напомнить о конце гарантии за, дней</label><input type="number" id="s_wdays" min="1" max="365"></div>
     </div>
+    <div class="card"><b>С телефона: «Поделиться» → «Чек в Джарвис»</b>
+      <div class="muted" id="shareinfo" style="margin:6px 0"></div>
+      <div class="row" style="margin:6px 0"><input id="shareurl" readonly style="font-size:12px"><button class="btn" id="sharecopy" style="flex:none">Копировать</button></div>
+      <details><summary class="muted" style="cursor:pointer">Как собрать ярлык на iPhone (один раз, 2 минуты)</summary>
+      <ol style="padding-left:18px;font-size:14px;margin:8px 0">
+        <li>«Команды» → ＋ → назови «Чек в Джарвис». Внизу ⓘ → включи «Показывать на листе „Поделиться“» и выбери типы: Изображения, PDF, URL, Текст, Файлы.</li>
+        <li>Добавь действие <b>«Если»</b>: «Ввод команды» → «тип» → «является» → <b>Изображение</b>.</li>
+        <li>Внутри «Если»: <b>«Конвертировать изображение»</b> (Ввод команды → JPEG, качество 80%), затем <b>«Кодировать в Base64»</b> (результат конвертации).</li>
+        <li>В «Иначе»: <b>«Кодировать в Base64»</b> (Ввод команды).</li>
+        <li>После «Конец если»: <b>«Получить содержимое URL»</b> — адрес из поля выше, метод POST, тело JSON: ключ <code>file</code> = «Если результат», ключ <code>url</code> = «Ввод команды», ключ <code>name</code> = «Имя» Ввода команды.</li>
+        <li>По желанию: <b>«Показать уведомление»</b> «Отправил». Готовый результат придёт уведомлением от Home Assistant через 15–40 секунд.</li>
+      </ol>
+      <div class="muted">Работает для фото, скриншотов, PDF и ссылок из SMS. Адрес — секретный ключ: не публикуй его.</div></details></div>
     <div class="card"><b>Почта</b>
       <div class="muted" id="mailinfo" style="margin:6px 0"></div>
       <button class="btn" id="mailcheck">Проверить сейчас</button>
@@ -327,6 +340,11 @@ async function loadMed() {
 async function loadSettings() {
   const r = await api("api/settings");
   $("s_food").checked = !!r.settings.food_forward; $("s_notify").checked = !!r.settings.notify; $("s_wdays").value = r.settings.warranty_days_before;
+  if (r.share) {
+    $("shareurl").value = r.share.url;
+    $("shareinfo").innerHTML = (r.share_state && r.share_state.ok === false) ? "Не получилось создать автоматизацию приёма: " + esc(r.share_state.error)
+      : r.share.external ? "Адрес для ярлыка — работает и вне дома." : "Внешний адрес Home Assistant не задан: ярлык будет работать только дома (по Wi-Fi). Задай внешний адрес в Настройки → Система → Сеть.";
+  }
   const m = r.mail;
   $("mailinfo").innerHTML = !r.mail_user ? "Почта не подключена." : `Ящик: ${esc(r.mail_user)} · ${m.state === "ok" ? "проверено " + esc((m.checked || "").replace("T", " ").slice(0, 16)) + (m.imported ? `, загружено ${m.imported}` : "") : m.state === "error" ? "ошибка: " + esc(m.error) : "ещё не проверялся"}`
     + ((m.errors || []).length ? `<br>Не получилось: ${m.errors.map(esc).join("; ")}` : "");
@@ -335,6 +353,7 @@ async function loadSettings() {
   await api("api/settings", {method: "POST", body: JSON.stringify({food_forward: $("s_food").checked, notify: $("s_notify").checked, warranty_days_before: +$("s_wdays").value || 30})});
   toast("Сохранено");
 });
+$("sharecopy").onclick = async () => { try { await navigator.clipboard.writeText($("shareurl").value); toast("Скопировано"); } catch (e) { $("shareurl").select(); } };
 $("mailcheck").onclick = async () => { toast("Проверяю почту…"); const r = await api("api/mail/check", {method: "POST"}); toast(r.state === "ok" ? `Готово, новых: ${r.imported}` : r.state === "off" ? "Почта не подключена" : "Ошибка: " + r.error, 4000); loadSettings(); };
 
 (async () => { META = await api("api/meta"); renderFilters(); loadDocs(); })();

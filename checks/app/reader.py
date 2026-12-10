@@ -30,7 +30,7 @@ PROMPT = """Это документ из Израиля (чаще на иври�
  "warranty": null или {"product": "что за вещь по-русски", "months": срок гарантии в месяцах},
  "medical": null или {"provider": "клиника, аптека, врач", "person": "на кого (имя как на документе) или null",
           "reimbursable": true если это стоит подать на возврат в купат холим или страховку},
- "items": [["строка на иврите", "коротко по-русски в именительном падеже", количество, сумма строки], ...]}
+ "items": [["строка на иврите", "коротко по-русски в именительном падеже", количество, сумма строки, 1 если это еда или напиток, иначе 0], ...]}
 Правила: kind=bill для воды, электричества, арноны, газа, интернета, связи, ваад байта. kind=medical для врачей,
 анализов, лекарств по рецепту, стоматолога, очков, если документ про лечение. Обычный чек магазина техники — receipt,
 но если на нём указан срок гарантии (אחריות), заполни warranty. Весовой товар: количество = вес в кг.
@@ -103,8 +103,8 @@ class Reader:
                 raise
         # a long receipt: shorter lines, then no lines at all
         log.info("long document, retrying with short lines")
-        short = PROMPT.replace('[["строка на иврите", "коротко по-русски в именительном падеже", количество, сумма строки], ...]',
-                               '[["", "коротко по-русски, 1–3 слова", количество, сумма строки], ...] (иврит не пиши)')
+        short = PROMPT.replace('[["строка на иврите", "коротко по-русски в именительном падеже", количество, сумма строки, 1 если это еда или напиток, иначе 0], ...]',
+                               '[["", "коротко по-русски, 1–3 слова", количество, сумма строки, 1 если еда, иначе 0], ...] (иврит не пиши)')
         try:
             return normalize(self.ai(short + tail, attachment))
         except Exception as exc:  # pylint: disable=broad-except
@@ -120,7 +120,8 @@ class Reader:
             chunk = names[start:start + size]
             prompt = ("Переведи названия товаров с израильского чека на русский: коротко, в именительном падеже, как в "
                       "списке покупок. Бренды пиши как звучат (שוופס — Швепс, תנובה — Тнува), не подменяй. "
-                      "Ответь ТОЛЬКО JSON-массивом строк той же длины и в том же порядке:\n"
+                      "Если это не еда и не напиток (химия, посуда, текстиль, техника, косметика, пакеты), поставь в начале «!» — "
+                      "например «!Кухонные полотенца». Ответь ТОЛЬКО JSON-массивом строк той же длины и в том же порядке:\n"
                       + json.dumps(chunk, ensure_ascii=False))
             try:
                 answer = self.ai(prompt, timeout=120)
@@ -186,7 +187,9 @@ class Reader:
                           "code": str(it.get("code") or "") or None})
         names = self.translate([l["he"] for l in lines]) if lines else {}
         for l in lines:
-            l["ru"] = names.get(l["he"], "")
+            ru = names.get(l["he"], "")
+            l["food"] = 0 if ru.startswith("!") else (1 if ru else None)
+            l["ru"] = ru.lstrip("!").strip()
         known = {"אושר עד": ("Ошер Ад", "Продукты")}
         vendor, category = known.get(chain, (None, None))
         if not vendor:
@@ -216,11 +219,12 @@ def normalize(data):
     items = []
     for it in data.get("items") or []:
         if isinstance(it, list):
-            he, ru, qty, price = (list(it) + [None] * 4)[:4]
-            items.append({"he": he, "ru": ru, "qty": to_float(qty), "price": to_float(price)})
+            he, ru, qty, price, food = (list(it) + [None] * 5)[:5]
+            items.append({"he": he, "ru": ru, "qty": to_float(qty), "price": to_float(price),
+                          "food": None if food is None else int(bool(to_float(food)))})
         elif isinstance(it, dict):
             items.append({"he": it.get("he") or it.get("name"), "ru": it.get("ru"), "qty": to_float(it.get("qty")),
-                          "price": to_float(it.get("price"))})
+                          "price": to_float(it.get("price")), "food": it.get("food")})
     kind = data.get("kind") if data.get("kind") in ("receipt", "bill", "warranty", "medical", "other") else "other"
     category = data.get("category") if data.get("category") in CATEGORIES else None
     bill = data.get("bill") if isinstance(data.get("bill"), dict) else None
