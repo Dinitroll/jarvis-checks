@@ -175,7 +175,7 @@ def save_parsed(p, rel, digest, source, source_ref):
            "warranty_until": add_months(date, warranty.get("months")) if warranty.get("months") else None,
            "reimburse": "to_submit" if medical.get("reimbursable") else None, "person": medical.get("person"),
            "file": rel, "file_hash": digest, "source": source, "source_ref": source_ref,
-           "raw": json.dumps(p, ensure_ascii=False)}
+           "raw": json.dumps(p, ensure_ascii=False), "notes": p.get("note")}
     if p["kind"] == "medical" and medical.get("provider") and not p.get("vendor"):
         doc["vendor"] = medical["provider"]
     maybe_dup = STORE.find_duplicate(vendor=doc["vendor"], doc_date=date, total=doc["total"])
@@ -545,6 +545,13 @@ class Handler(BaseHTTPRequestHandler):
                     except OSError:
                         pass
                 return self._send(200, {"ok": True})
+            if url.path == "/api/doc/translate":
+                doc = STORE.get(int(data["id"]))
+                names = READER.translate([i["name_he"] for i in doc["items"] if i["name_he"] and not i["name_ru"]])
+                for i in doc["items"]:
+                    i["name_ru"] = i["name_ru"] or names.get(i["name_he"], "")
+                STORE.set_items(doc["id"], doc["items"])
+                return self._send(200, STORE.get(doc["id"]))
             if url.path == "/api/doc/food":
                 return self._send(200, {"food": forward_to_food(int(data["id"]))})
             if url.path == "/api/settings":

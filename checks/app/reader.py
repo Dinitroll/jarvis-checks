@@ -95,15 +95,29 @@ class Reader:
 
     # ---------------- recognition ----------------
     def recognize(self, attachment=None, text=None):
-        instructions = PROMPT
-        if text:
-            instructions += "\n\nДокумент пришёл текстом (страница или письмо):\n" + text[:30000]
-        return normalize(self.ai(instructions, attachment))
+        tail = ("\n\nДокумент пришёл текстом (страница или письмо):\n" + text[:30000]) if text else ""
+        try:
+            return normalize(self.ai(PROMPT + tail, attachment))
+        except Exception as exc:  # pylint: disable=broad-except
+            if "token limit" not in str(exc):
+                raise
+        # a long receipt: shorter lines, then no lines at all
+        log.info("long document, retrying with short lines")
+        short = PROMPT.replace('[["строка на иврите", "коротко по-русски в именительном падеже", количество, сумма строки], ...]',
+                               '[["", "коротко по-русски, 1–3 слова", количество, сумма строки], ...] (иврит не пиши)')
+        try:
+            return normalize(self.ai(short + tail, attachment))
+        except Exception as exc:  # pylint: disable=broad-except
+            if "token limit" not in str(exc):
+                raise
+        data = normalize(self.ai(PROMPT + "\nВАЖНО: items оставь пустым списком []." + tail, attachment))
+        data["note"] = "чек длинный — позиции не распознаны"
+        return data
 
-    def translate(self, names):
+    def translate(self, names, size=15):
         out = {}
-        for start in range(0, len(names), 40):
-            chunk = names[start:start + 40]
+        for start in range(0, len(names), size):
+            chunk = names[start:start + size]
             prompt = ("Переведи названия товаров с израильского чека на русский: коротко, в именительном падеже, как в "
                       "списке покупок. Бренды пиши как звучат (שוופס — Швепс, תנובה — Тнува), не подменяй. "
                       "Ответь ТОЛЬКО JSON-массивом строк той же длины и в том же порядке:\n"
@@ -112,6 +126,9 @@ class Reader:
                 answer = self.ai(prompt, timeout=120)
             except Exception as exc:  # pylint: disable=broad-except
                 log.warning("translate: %s", exc)
+                if size > 5 and "token limit" in str(exc):
+                    out.update(self.translate(chunk, 5))
+                    continue
                 answer = []
             for he, ru in zip(chunk, answer if isinstance(answer, list) else []):
                 out[he] = str(ru).strip()
