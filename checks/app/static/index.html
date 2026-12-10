@@ -87,15 +87,21 @@
 <main>
   <div id="progress"></div>
   <section id="docs" class="on">
-    <input id="q" type="search" placeholder="Поиск: магазин, товар (утюг, מגבות), заметка…" style="margin-bottom:10px">
+    <input id="q" type="search" placeholder="Поиск: магазин, товар (утюг, מגבות), заметка…" style="margin-bottom:8px">
+    <div class="row" style="margin-bottom:10px;font-size:14px"><span class="muted" style="flex:none">Период</span><input type="date" id="dfrom"><span style="flex:none">—</span><input type="date" id="dto"><button class="btn" id="dclear" style="flex:none;padding:6px 10px" aria-label="Сбросить период">✕</button></div>
     <div class="chips" id="kinds"></div>
     <div class="chips" id="cats"></div>
     <div id="list"></div>
   </section>
   <section id="spend">
-    <div class="card"><div class="row" style="justify-content:space-between"><b id="sp_title">Траты</b><select id="sp_period" style="flex:none;width:auto"></select></div>
+    <div class="chips" id="sp_units"></div>
+    <div class="row" id="sp_nav" style="margin-bottom:10px"><button class="btn" style="flex:none" data-step="-1" aria-label="Назад">‹</button><b id="sp_label" style="text-align:center"></b><button class="btn" style="flex:none" data-step="1" aria-label="Вперёд">›</button></div>
+    <div class="row" id="sp_custom" style="display:none;margin-bottom:10px"><input type="date" id="sp_from"><span style="flex:none">—</span><input type="date" id="sp_to"></div>
+    <div class="card"><div class="row" style="justify-content:space-between"><b id="sp_total"></b><button class="btn" id="sp_docs" style="flex:none;padding:5px 10px;font-size:14px">Документы →</button></div>
       <div class="cols" id="sp_months"></div></div>
-    <div class="card" id="sp_cats"></div>
+    <div class="card"><b>По категориям</b><div id="sp_cats"></div></div>
+    <div class="card"><b>Где</b><div id="sp_vendors"></div></div>
+    <div class="card"><b>Что купили</b><input id="sp_q" type="search" placeholder="Фильтр: молоко, курица…" style="margin:8px 0"><div id="sp_items"></div></div>
   </section>
   <section id="bills">
     <div class="chips" id="btypes"></div>
@@ -140,7 +146,7 @@ const fdate = (d) => d ? new Date(d + "T12:00").toLocaleDateString("ru-RU", {day
 const ICON = {receipt: "🧾", bill: "💡", warranty: "🛡", medical: "⚕️", other: "📄"};
 const BILL_ICON = {"Вода": "💧", "Электричество": "⚡", "Арнона": "🏠", "Газ": "🔥", "Интернет и связь": "📶", "Ваад байт": "🏢"};
 let META = {kinds: {}, categories: [], bill_types: []};
-const F = {q: "", kind: "", category: ""};
+const F = {q: "", kind: "", category: "", from: "", to: ""};
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {headers: {"Content-Type": "application/json"}, ...opts});
@@ -167,6 +173,10 @@ function renderFilters() {
   chips($("cats"), [["", "Все категории"], ...META.categories.map((c) => [c, c])], F.category, (v) => { F.category = v; renderFilters(); loadDocs(); });
 }
 let qTimer;
+$("dfrom").onchange = () => { F.from = $("dfrom").value; loadDocs(); };
+$("dto").onchange = () => { F.to = $("dto").value; loadDocs(); };
+$("dclear").onclick = () => { F.from = F.to = ""; $("dfrom").value = $("dto").value = ""; loadDocs(); };
+function setDocsFilter(o) { Object.assign(F, {q: "", kind: "", category: "", from: "", to: ""}, o); $("q").value = F.q; $("dfrom").value = F.from; $("dto").value = F.to; renderFilters(); goTab("docs"); }
 $("q").oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(() => { F.q = $("q").value.trim(); loadDocs(); }, 300); };
 function docRow(d, hits) {
   const sub = d.kind === "bill" ? [d.bill_type, d.period_from && d.period_to ? `${fdate(d.period_from)} – ${fdate(d.period_to)}` : "", d.consumption ? `${d.consumption} ${d.consumption_unit || ""}` : ""]
@@ -180,10 +190,12 @@ async function loadDocs() {
   const p = new URLSearchParams(Object.entries(F).filter(([, v]) => v));
   try {
     const r = await api("api/docs?" + p);
-    if (!r.docs.length) { $("list").innerHTML = `<div class="card empty">${F.q || F.kind || F.category ? "Ничего не нашлось" : "Пока пусто. Нажми «＋ Файл» — фото, скриншот или PDF, или 🔗 для ссылки на электронный чек."}</div>`; return; }
+    const sum = r.docs.reduce((a, d) => a + (d.total || 0), 0);
+    const head = (F.q || F.from || F.to || F.kind || F.category) && r.docs.length ? `<div class="muted" style="margin:0 2px 4px">Найдено ${r.docs.length} на ${money(sum)}</div>` : "";
+    if (!r.docs.length) { $("list").innerHTML = `<div class="card empty">${F.q || F.kind || F.category || F.from || F.to ? "Ничего не нашлось" : "Пока пусто. Нажми «＋ Файл» — фото, скриншот или PDF, или 🔗 для ссылки на электронный чек."}</div>`; return; }
     const groups = {};
     r.docs.forEach((d) => (groups[(d.doc_date || "????-??").slice(0, 7)] = groups[(d.doc_date || "????-??").slice(0, 7)] || []).push(d));
-    $("list").innerHTML = Object.entries(groups).map(([m, ds]) => `<div class="mhead"><span>${m.includes("?") ? "Без даты" : mname(m)}</span><span>${money(ds.reduce((s, d) => s + (d.kind === "warranty" ? 0 : d.total || 0), 0))}</span></div>
+    $("list").innerHTML = head + Object.entries(groups).map(([m, ds]) => `<div class="mhead"><span>${m.includes("?") ? "Без даты" : mname(m)}</span><span>${money(ds.reduce((s, d) => s + (d.kind === "warranty" ? 0 : d.total || 0), 0))}</span></div>
       <div class="card">${ds.map((d) => docRow(d, r.matches[d.id])).join("")}</div>`).join("");
   } catch (e) { $("list").innerHTML = `<div class="card empty">Ошибка: ${esc(e.message)}</div>`; }
 }
@@ -293,21 +305,48 @@ $("linkbtn").onclick = async () => {
 };
 
 // ---------- spending ----------
+const SP = {unit: "month", anchor: new Date(), from: "", to: ""};
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+function spRange() {
+  const a = new Date(SP.anchor.getFullYear(), SP.anchor.getMonth(), SP.anchor.getDate());
+  if (SP.unit === "day") return [iso(a), iso(a), a.toLocaleDateString("ru-RU", {weekday: "short", day: "numeric", month: "long", year: "numeric"})];
+  if (SP.unit === "week") { const s = new Date(a); s.setDate(a.getDate() - a.getDay()); const e = new Date(s); e.setDate(s.getDate() + 6);
+    return [iso(s), iso(e), `${s.toLocaleDateString("ru-RU", {day: "numeric", month: "short"})} – ${e.toLocaleDateString("ru-RU", {day: "numeric", month: "short", year: "numeric"})}`]; }
+  if (SP.unit === "month") { const s = new Date(a.getFullYear(), a.getMonth(), 1), e = new Date(a.getFullYear(), a.getMonth() + 1, 0); return [iso(s), iso(e), mname(iso(s).slice(0, 7))]; }
+  if (SP.unit === "year") return [`${a.getFullYear()}-01-01`, `${a.getFullYear()}-12-31`, `${a.getFullYear()} год`];
+  return [SP.from, SP.to, "Свой период"];
+}
+chips($("sp_units"), [["day", "День"], ["week", "Неделя"], ["month", "Месяц"], ["year", "Год"], ["custom", "Свой"]], SP.unit, () => {});
+$("sp_units").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; SP.unit = b.dataset.v;
+  if (SP.unit === "custom" && !SP.from) { const [f, t] = [iso(new Date(new Date().getFullYear(), new Date().getMonth(), 1)), iso(new Date())]; SP.from = f; SP.to = t; $("sp_from").value = f; $("sp_to").value = t; }
+  loadSpend(); };
+$("sp_nav").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; const k = +b.dataset.step, a = SP.anchor;
+  SP.anchor = SP.unit === "day" ? new Date(a.getFullYear(), a.getMonth(), a.getDate() + k) : SP.unit === "week" ? new Date(a.getFullYear(), a.getMonth(), a.getDate() + 7 * k)
+    : SP.unit === "month" ? new Date(a.getFullYear(), a.getMonth() + k, 1) : new Date(a.getFullYear() + k, 0, 1); loadSpend(); };
+$("sp_from").onchange = $("sp_to").onchange = () => { SP.from = $("sp_from").value; SP.to = $("sp_to").value; loadSpend(); };
+$("sp_q").oninput = () => drawItems();
+let SPDATA = null;
+function drawItems() {
+  const q = $("sp_q").value.trim().toLowerCase();
+  const rows = (SPDATA.items || []).filter((i) => !q || (i.name || "").toLowerCase().includes(q));
+  $("sp_items").innerHTML = rows.length ? `<table><tr><th>Товар</th><th class="r">Сколько</th><th class="r">Сумма</th></tr>${rows.slice(0, 100).map((i) => `<tr style="cursor:pointer" onclick="setDocsFilter({q: ${esc(JSON.stringify(i.name))}, from: '${SPDATA.from}', to: '${SPDATA.to}'})"><td>${esc(i.name)}${i.times > 1 ? ` <span class="muted">· ${i.times} раза</span>` : ""}</td><td class="r">${i.unit === "кг" ? esc(i.qty) + " кг" : esc(Math.round(i.qty * 100) / 100) + " шт"}</td><td class="r">${money(i.total)}</td></tr>`).join("")}</table>`
+    : '<div class="empty">Позиций нет</div>';
+}
 async function loadSpend() {
-  const sel = $("sp_period");
-  if (!sel.options.length) {
-    const now = new Date(); const opts = [];
-    for (let i = 0; i < 12; i++) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); const v = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; opts.push(`<option value="${v}">${mname(v)}</option>`); }
-    opts.push(`<option value="${now.getFullYear()}">весь ${now.getFullYear()}</option>`, `<option value="${now.getFullYear() - 1}">весь ${now.getFullYear() - 1}</option>`);
-    sel.innerHTML = opts.join(""); sel.onchange = loadSpend;
-  }
-  const r = await api("api/stats?period=" + sel.value);
-  $("sp_title").textContent = "Траты: " + money(r.total);
+  [...$("sp_units").children].forEach((b) => b.classList.toggle("on", b.dataset.v === SP.unit));
+  $("sp_nav").style.display = SP.unit === "custom" ? "none" : ""; $("sp_custom").style.display = SP.unit === "custom" ? "" : "none";
+  const [from, to, label] = spRange(); $("sp_label").textContent = label;
+  if (!from || !to) return;
+  const r = SPDATA = await api(`api/stats?from=${from}&to=${to}`);
+  $("sp_total").textContent = `${money(r.total)} · ${r.docs} док.`;
+  $("sp_docs").onclick = () => setDocsFilter({from: r.from, to: r.to});
   const max = Math.max(1, ...r.months.map((m) => m.total));
-  $("sp_months").innerHTML = r.months.map((m) => `<div class="${m.month === sel.value ? "on" : ""}" title="${mname(m.month)}: ${money(m.total)}" onclick="$('sp_period').value='${m.month}';loadSpend()"><span class="c" style="height:${Math.round(m.total / max * 90)}px"></span>${MONTHS[+m.month.slice(5) - 1].slice(0, 3)}</div>`).join("");
+  $("sp_months").innerHTML = r.months.map((m) => `<div class="${SP.unit === "month" && from.startsWith(m.month) ? "on" : ""}" title="${mname(m.month)}: ${money(m.total)}" onclick="SP.unit='month';SP.anchor=new Date('${m.month}-15T12:00');loadSpend()"><span class="c" style="height:${Math.round(m.total / max * 90)}px"></span>${MONTHS[+m.month.slice(5) - 1].slice(0, 3)}</div>`).join("");
   const cmax = Math.max(1, ...r.categories.map((c) => c.total));
-  $("sp_cats").innerHTML = r.categories.length ? r.categories.map((c) => `<div class="bar" style="cursor:pointer" onclick="F.category='${esc(c.category)}';F.kind='';$('q').value='';F.q='';renderFilters();goTab('docs')"><span class="n">${esc(c.category)} <span class="muted">· ${c.n}</span></span><span class="v"><div style="width:${Math.round(c.total / cmax * 100)}%"></div></span><span class="a">${money(c.total)}</span></div>`).join("")
+  $("sp_cats").innerHTML = r.categories.length ? r.categories.map((c) => `<div class="bar" style="cursor:pointer" onclick="setDocsFilter({category: ${esc(JSON.stringify(c.category))}, from: '${r.from}', to: '${r.to}'})"><span class="n">${esc(c.category)} <span class="muted">· ${c.n}</span></span><span class="v"><div style="width:${Math.round(c.total / cmax * 100)}%"></div></span><span class="a">${money(c.total)}</span></div>`).join("")
     : '<div class="empty">За этот период документов нет</div>';
+  $("sp_vendors").innerHTML = (r.vendors || []).length ? r.vendors.map((v) => `<div class="item" style="cursor:pointer" onclick="setDocsFilter({q: ${esc(JSON.stringify(v.vendor))}, from: '${r.from}', to: '${r.to}'})"><span>${esc(v.vendor)} <span class="muted">· ${v.n}</span></span><span>${money(v.total)}</span></div>`).join("") : '<div class="muted">—</div>';
+  drawItems();
 }
 
 // ---------- bills ----------

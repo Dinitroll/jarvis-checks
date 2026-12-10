@@ -273,9 +273,28 @@ def background():
 # Summaries (UI and Jarvis)
 # --------------------------------------------------------------------------
 
-def period_bounds(period):
-    """'2026-12' -> month, '2026' -> year, 'month'/'year'/'last_month' -> relative."""
+def period_bounds(period, date_from=None, date_to=None):
+    """'2026-12' -> month, '2026' -> year, 'month'/'year'/'last_month'/'today'/'week' -> relative,
+    or an explicit range date_from..date_to (inclusive). Returns (label, start, end_exclusive)."""
     today = datetime.date.today()
+    if date_from or date_to:
+        start = datetime.date.fromisoformat(date_from) if date_from else datetime.date(2000, 1, 1)
+        last = datetime.date.fromisoformat(date_to) if date_to else today
+        return f"{start.isoformat()}..{last.isoformat()}", start.isoformat(), (last + datetime.timedelta(days=1)).isoformat()
+    if period in ("today", "day"):
+        return today.isoformat(), today.isoformat(), (today + datetime.timedelta(days=1)).isoformat()
+    if period == "yesterday":
+        y = today - datetime.timedelta(days=1)
+        return y.isoformat(), y.isoformat(), today.isoformat()
+    if period in ("week", "last_week"):
+        start = today - datetime.timedelta(days=(today.weekday() + 1) % 7)  # Sunday
+        if period == "last_week":
+            start -= datetime.timedelta(days=7)
+        end = start + datetime.timedelta(days=7)
+        return f"{start.isoformat()}..{(end - datetime.timedelta(days=1)).isoformat()}", start.isoformat(), end.isoformat()
+    if period and re.fullmatch(r"\d{4}-\d\d-\d\d", period):
+        d = datetime.date.fromisoformat(period)
+        return period, period, (d + datetime.timedelta(days=1)).isoformat()
     if period in (None, "", "month"):
         period = f"{today:%Y-%m}"
     elif period == "last_month":
@@ -294,11 +313,16 @@ def period_bounds(period):
     return period, start.isoformat(), end.isoformat()
 
 
-def stats(period=None):
-    period, start, end = period_bounds(period)
+def stats(period=None, date_from=None, date_to=None, items=False):
+    period, start, end = period_bounds(period, date_from, date_to)
     cats = STORE.spending(start, end)
-    return {"period": period, "total": round(sum(c["total"] or 0 for c in cats), 2), "categories": cats,
-            "months": STORE.months(12)}
+    res = {"period": period, "from": start, "to": (datetime.date.fromisoformat(end) - datetime.timedelta(days=1)).isoformat(),
+           "total": round(sum(c["total"] or 0 for c in cats), 2), "categories": cats, "months": STORE.months(12),
+           "docs": sum(c["n"] for c in cats)}
+    if items:
+        res["items"] = STORE.items_summary(start, end)
+        res["vendors"] = STORE.vendors(start, end)
+    return res
 
 
 def doc_short(d, items=None):
@@ -391,10 +415,12 @@ def jarvis_action(action, data):
         return {"found": len(docs), "docs": [doc_short(d, [f"{i['name_ru'] or i['name_he']} — {i['price']} ₪"
                                                             for i in matches.get(d["id"], [])][:5]) for d in docs]}
     if action == "spending":
-        res = stats(data.get("period") or None)
+        res = stats(data.get("period") or None, data.get("date_from") or None, data.get("date_to") or None, items=True)
         cat = data.get("category")
         if cat:
             res["categories"] = [c for c in res["categories"] if cat.lower() in c["category"].lower()]
+        prod = (data.get("product") or "").lower()
+        res["items"] = [i for i in res["items"] if not prod or prod in (i["name"] or "").lower()][:15 if not prod else 30]
         res.pop("months", None)
         return res
     if action == "bills":
@@ -468,7 +494,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"kinds": KINDS, "categories": CATEGORIES, "bill_types": BILL_TYPES})
             if url.path == "/api/docs":
                 docs, matches = STORE.list(q=qs.get("q"), kind=qs.get("kind"), category=qs.get("category"),
-                                           month=qs.get("month"), year=qs.get("year"), reimburse=qs.get("reimburse"))
+                                           month=qs.get("month"), year=qs.get("year"), reimburse=qs.get("reimburse"),
+                                           date_from=qs.get("from"), date_to=qs.get("to"))
                 return self._send(200, {"docs": docs, "matches": {str(k): v for k, v in matches.items()}})
             if url.path == "/api/doc":
                 doc = STORE.get(int(qs.get("id", 0)))
@@ -481,7 +508,7 @@ class Handler(BaseHTTPRequestHandler):
                 with open(path, "rb") as fh:
                     return self._send(200, fh.read(), MIME.get(path.rsplit(".", 1)[-1], "application/octet-stream"))
             if url.path == "/api/stats":
-                return self._send(200, stats(qs.get("period")))
+                return self._send(200, stats(qs.get("period"), qs.get("from"), qs.get("to"), items=True))
             if url.path == "/api/bills":
                 return self._send(200, {"bills": STORE.bills(qs.get("year"), qs.get("type"))})
             if url.path == "/api/warranties":

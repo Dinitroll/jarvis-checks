@@ -37,15 +37,29 @@ cheki_traty:
   alias: "Чеки: траты"
   icon: "mdi:cash-multiple"
   mode: parallel
-  description: "Сколько потратили по чекам и счетам: всего и по категориям (Продукты, Аптека и уход, Дом и техника, Одежда и обувь, Кафе и рестораны, Транспорт и топливо, Коммунальные, Связь и интернет,\
-    \ Медицина, Дети, Развлечения и подарки, Другое). period: month (этот месяц), last_month, year, или конкретно YYYY-MM / YYYY. category — если спросили про одну категорию."
+  description: "Сколько и на что потратили по чекам и счетам, и что именно купили (товары с количеством и суммой). period: today, yesterday, week (эта неделя с воскресенья), last_week, month, last_month,\
+    \ year, или дата YYYY-MM-DD, месяц YYYY-MM, год YYYY. Для своего диапазона — date_from и date_to (YYYY-MM-DD). category — одна категория (Продукты, Аптека и уход, Дом и техника, Одежда и обувь, Кафе\
+    \ и рестораны, Транспорт и топливо, Коммунальные, Связь и интернет, Медицина, Дети, Развлечения и подарки, Другое). product — если спросили про товар («сколько молока купили в этом месяце?»). Отвечай\
+    \ итогом и 2–3 главными строками."
   fields:
     period:
       name: Период
       selector:
         text: {}
+    date_from:
+      name: С даты
+      selector:
+        text: {}
+    date_to:
+      name: По дату
+      selector:
+        text: {}
     category:
       name: Категория
+      selector:
+        text: {}
+    product:
+      name: Товар
       selector:
         text: {}
   sequence:
@@ -55,7 +69,10 @@ cheki_traty:
     event_data:
       action: spending
       period: "{{ period | default('month') }}"
+      date_from: "{{ date_from | default('') }}"
+      date_to: "{{ date_to | default('') }}"
       category: "{{ category | default('') }}"
+      product: "{{ product | default('') }}"
       request_id: "{{ rid }}"
   - wait_for_trigger:
     - trigger: event

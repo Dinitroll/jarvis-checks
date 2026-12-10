@@ -196,7 +196,8 @@ class Store:
                     return row["id"]
         return None
 
-    def list(self, q=None, kind=None, category=None, month=None, year=None, reimburse=None, limit=300):
+    def list(self, q=None, kind=None, category=None, month=None, year=None, reimburse=None, limit=300,
+             date_from=None, date_to=None):
         where, args = [], []
         matches = {}
         if q:
@@ -221,6 +222,12 @@ class Store:
         if reimburse:
             where.append("reimburse=?")
             args.append(reimburse)
+        if date_from:
+            where.append("doc_date>=?")
+            args.append(date_from)
+        if date_to:
+            where.append("doc_date<=?")
+            args.append(date_to)
         sql = ("SELECT d.*, (SELECT count(*) FROM items i WHERE i.doc_id=d.id) AS n_items FROM docs d"
                + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY doc_date DESC, id DESC LIMIT ?")
         with self.db() as conn:
@@ -266,6 +273,22 @@ class Store:
                 "WHERE doc_date>=? AND doc_date<? AND kind!='warranty' AND total IS NOT NULL "
                 "GROUP BY 1 ORDER BY 2 DESC", (start, end))]
         return cats
+
+    def items_summary(self, start, end, limit=200):
+        """What was bought in [start, end): one row per product, summed over receipts."""
+        with self.db() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT coalesce(nullif(i.name_ru,''), i.name_he) AS name, "
+                "round(sum(coalesce(i.qty,1)),3) AS qty, max(i.unit) AS unit, round(sum(i.price),2) AS total, "
+                "count(DISTINCT i.doc_id) AS times, max(d.doc_date) AS last, max(i.food) AS food "
+                "FROM items i JOIN docs d ON d.id=i.doc_id WHERE d.doc_date>=? AND d.doc_date<? AND i.price IS NOT NULL "
+                "GROUP BY lower(coalesce(nullif(i.name_ru,''), i.name_he)) ORDER BY total DESC LIMIT ?", (start, end, limit))]
+
+    def vendors(self, start, end):
+        with self.db() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT vendor, round(sum(total),2) AS total, count(*) AS n FROM docs WHERE doc_date>=? AND doc_date<? "
+                "AND total IS NOT NULL GROUP BY vendor ORDER BY 2 DESC LIMIT 15", (start, end))]
 
     def months(self, n=12):
         today = datetime.date.today().replace(day=1)
