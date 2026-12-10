@@ -6,147 +6,240 @@
 <title>Чеки</title>
 <style>
   :root {
-    --bg: #f4f4f2; --card: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
-    --accent: #1d5f8a; --accent-bg: #e3eef6; --warn: #9a5b00; --chip: #f0efea; --danger: #a33; --ok: #1d7a5a;
+    --bg: #f2f2f7; --card: #fff; --card2: #fff; --text: #000; --sec: rgba(60,60,67,.6); --ter: rgba(60,60,67,.3);
+    --sep: rgba(60,60,67,.29); --fill: rgba(118,118,128,.12); --fill2: rgba(120,120,128,.16);
+    --blue: #007aff; --green: #34c759; --orange: #ff9500; --red: #ff3b30; --pink: #ff2d55; --purple: #af52de;
+    --indigo: #5856d6; --teal: #30b0c7; --cyan: #32ade6; --yellow: #ffcc00; --gray: #8e8e93; --mint: #00c7be; --brown: #a2845e;
+    --bar: rgba(249,249,249,.86); --topbar: rgba(242,242,247,.86); --seg: #fff; --shadow: 0 3px 8px rgba(0,0,0,.12), 0 3px 1px rgba(0,0,0,.04);
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #111; --card: #1c1c1c; --text: #ececec; --muted: #9a9a95; --line: #2d2d2d;
-      --accent: #7cb8e0; --accent-bg: #13293a; --warn: #efb45a; --chip: #262626; --danger: #f09595; --ok: #5dcaa5; }
+    :root { --bg: #000; --card: #1c1c1e; --card2: #2c2c2e; --text: #fff; --sec: rgba(235,235,245,.6); --ter: rgba(235,235,245,.3);
+      --sep: rgba(84,84,88,.65); --fill: rgba(118,118,128,.24); --fill2: rgba(120,120,128,.32);
+      --blue: #0a84ff; --green: #30d158; --orange: #ff9f0a; --red: #ff453a; --pink: #ff375f; --purple: #bf5af2;
+      --indigo: #5e5ce6; --teal: #40c8e0; --cyan: #64d2ff; --yellow: #ffd60a; --gray: #8e8e93; --mint: #63e6e2; --brown: #ac8e68;
+      --bar: rgba(22,22,24,.86); --topbar: rgba(0,0,0,.86); --seg: #636366; --shadow: none; }
   }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
-  header { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 12px 14px 0; border-bottom: 1px solid var(--line); }
-  h1 { font-size: 20px; font-weight: 600; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
-  nav { display: flex; gap: 4px; overflow-x: auto; }
-  nav button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 15px; padding: 8px 12px; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
-  nav button.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
-  main { padding: 14px; max-width: 680px; margin: 0 auto; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); letter-spacing: -.01em;
+    font: 17px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Roboto, sans-serif; }
+  button, input, select { font: inherit; color: inherit; letter-spacing: inherit; }
+  svg.i { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* top bar + large title */
+  .top { position: sticky; top: 0; z-index: 5; background: var(--topbar); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+    padding: calc(env(safe-area-inset-top) + 6px) 16px 0; }
+  .top .acts { display: flex; justify-content: flex-end; gap: 8px; min-height: 34px; align-items: center; }
+  .round { width: 34px; height: 34px; border-radius: 17px; border: 0; background: var(--fill); color: var(--blue); display: inline-flex;
+    align-items: center; justify-content: center; font-size: 18px; cursor: pointer; padding: 0; }
+  .round.fill { background: var(--blue); color: #fff; }
+  .round input { display: none; }
+  h1 { font-size: 34px; line-height: 41px; font-weight: 700; letter-spacing: .01em; margin: 2px 0 8px; }
+  main { padding: 0 16px calc(96px + env(safe-area-inset-bottom)); max-width: 720px; margin: 0 auto; }
   section { display: none; } section.on { display: block; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; }
-  .muted { color: var(--muted); font-size: 13px; }
-  input, select, textarea { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; width: 100%; }
-  .btn { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 10px; padding: 9px 14px; cursor: pointer; display: inline-block; text-align: center; }
-  .primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-  .row { display: flex; gap: 8px; align-items: center; }
-  .row > * { flex: 1; }
-  .chips { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 10px; padding-bottom: 2px; }
-  .chips button { border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 16px; cursor: pointer; white-space: nowrap; }
-  .chips button.on { background: var(--text); color: var(--bg); }
-  .doc { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); cursor: pointer; }
-  .doc:first-child { border-top: 0; }
-  .doc .ic { flex: none; width: 36px; height: 36px; border-radius: 10px; background: var(--chip); text-align: center; line-height: 36px; font-size: 18px; }
-  .doc .b { flex: 1; min-width: 0; }
-  .doc .t { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .doc .s { text-align: right; font-weight: 600; white-space: nowrap; }
-  .hit { font-size: 13px; color: var(--accent); }
-  .mhead { font-size: 13px; color: var(--muted); margin: 14px 2px 4px; display: flex; justify-content: space-between; }
-  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 8px; background: var(--chip); margin-right: 4px; }
-  .tag.warn { color: var(--warn); } .tag.ok { color: var(--ok); }
-  .empty { text-align: center; color: var(--muted); padding: 24px 8px; }
-  .bar { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 14px; }
-  .bar .n { width: 42%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bar .v { flex: 1; height: 10px; background: var(--chip); border-radius: 5px; overflow: hidden; }
-  .bar .v div { height: 100%; background: var(--accent); }
-  .bar .a { width: 74px; text-align: right; font-weight: 500; }
-  .cols { display: flex; align-items: flex-end; gap: 4px; height: 110px; margin-top: 8px; }
-  .cols div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; font-size: 10px; color: var(--muted); cursor: pointer; }
-  .cols span.c { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 2px; opacity: .55; }
-  .cols div.on span.c { opacity: 1; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  td, th { padding: 6px 4px; border-top: 1px solid var(--line); text-align: left; }
-  th { font-weight: 500; color: var(--muted); font-size: 12px; border-top: 0; }
-  td.r, th.r { text-align: right; }
-  .field { margin: 8px 0; } .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
-  .item { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 14px; }
-  .item:first-child { border-top: 0; }
-  .item .he { direction: rtl; color: var(--muted); font-size: 12px; }
-  .modal { position: fixed; inset: 0; background: #0008; z-index: 10; display: flex; align-items: flex-end; justify-content: center; }
-  .sheet { background: var(--bg); width: 100%; max-width: 680px; max-height: 92vh; overflow: auto; border-radius: 16px 16px 0 0; padding: 14px; }
-  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--accent); color: #fff; padding: 10px 18px; border-radius: 12px; font-size: 15px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; max-width: 90%; }
-  .toast.show { opacity: 1; }
-  .set { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
-  .set:first-child { border-top: 0; } .set input[type=checkbox] { width: 22px; height: 22px; flex: none; }
-  .set input[type=number] { width: 90px; flex: none; }
-  .prog { padding: 8px 0; font-size: 14px; }
+
+  /* search, segmented, pills */
+  .search { display: flex; align-items: center; gap: 6px; background: var(--fill); border-radius: 10px; padding: 0 8px; height: 36px; color: var(--sec); margin-bottom: 10px; }
+  .search input { border: 0; background: none; outline: none; flex: 1; font-size: 17px; color: var(--text); min-width: 0; }
+  .search input::placeholder { color: var(--sec); }
+  .seg { display: flex; background: var(--fill); border-radius: 9px; padding: 2px; margin-bottom: 12px; }
+  .seg button { flex: 1; border: 0; background: none; font-size: 13px; font-weight: 500; padding: 6px 4px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+  .seg button.on { background: var(--seg); box-shadow: var(--shadow); font-weight: 600; }
+  .pills { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 12px; padding: 0 16px; scrollbar-width: none; }
+  .pills::-webkit-scrollbar { display: none; }
+  .pills button { border: 0; background: var(--card); font-size: 15px; padding: 6px 14px; border-radius: 16px; cursor: pointer; white-space: nowrap; }
+  .pills button.on { background: var(--blue); color: #fff; }
+
+  /* grouped lists */
+  .hdr { font-size: 13px; color: var(--sec); text-transform: uppercase; letter-spacing: .02em; margin: 22px 16px 7px; display: flex; justify-content: space-between; }
+  .hdr:first-child { margin-top: 6px; }
+  .ftr { font-size: 13px; color: var(--sec); margin: 7px 16px 0; line-height: 1.35; }
+  .group { background: var(--card); border-radius: 12px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 44px; position: relative; cursor: default; }
+  .row.tap { cursor: pointer; } .row.tap:active { background: var(--fill2); }
+  .row + .row::before { content: ""; position: absolute; top: 0; right: 0; left: 16px; border-top: .5px solid var(--sep); }
+  .row.ic + .row::before, .group.icons .row + .row::before { left: 58px; }
+  .row .body { flex: 1; min-width: 0; padding: 11px 0; }
+  .row .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .s { font-size: 15px; color: var(--sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .row .hit { font-size: 15px; color: var(--blue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .row .v { color: var(--sec); white-space: nowrap; text-align: right; }
+  .row .v.strong { color: var(--text); }
+  .row .chev { color: var(--ter); font-size: 14px; margin-left: -4px; }
+  .badge { width: 30px; height: 30px; border-radius: 7px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 17px; flex: none; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 7px; border-radius: 6px; margin-top: 3px; }
+  .tag.orange { background: color-mix(in srgb, var(--orange) 18%, transparent); color: var(--orange); }
+  .tag.green { background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--green); }
+  .tag.gray { background: var(--fill); color: var(--sec); }
+  .count { background: var(--red); color: #fff; font-size: 11px; font-weight: 600; min-width: 18px; height: 18px; border-radius: 9px; padding: 0 5px;
+    position: absolute; top: 2px; left: calc(50% + 6px); display: flex; align-items: center; justify-content: center; }
+  .empty { text-align: center; color: var(--sec); padding: 40px 24px; font-size: 15px; line-height: 1.4; }
+  .empty svg { font-size: 44px; color: var(--ter); display: block; margin: 0 auto 10px; }
+  .link { color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; font-size: 17px; }
+  .danger { color: var(--red) !important; }
+
+  /* big number card */
+  .hero { background: var(--card); border-radius: 12px; padding: 14px 16px 10px; }
+  .hero .lbl { font-size: 13px; color: var(--sec); }
+  .hero .num { font-size: 34px; font-weight: 700; letter-spacing: .01em; margin: 2px 0 2px; }
+  .stepper { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; }
+  .stepper b { font-size: 17px; font-weight: 600; text-align: center; flex: 1; }
+  .stepper .round { background: var(--card); }
+  .cols { display: flex; align-items: flex-end; gap: 5px; height: 120px; margin-top: 10px; }
+  .cols div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; font-size: 10px; color: var(--sec); cursor: pointer; gap: 4px; }
+  .cols span.c { width: 100%; max-width: 22px; background: var(--fill2); border-radius: 4px; min-height: 3px; }
+  .cols div.on span.c { background: var(--blue); } .cols div.on { color: var(--text); font-weight: 600; }
+  .meter { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; margin-top: 5px; }
+  .meter div { height: 100%; border-radius: 3px; }
+
+  /* inputs inside rows (iOS settings style) */
+  .row input.val, .row select.val { border: 0; background: none; text-align: right; color: var(--sec); outline: none; flex: 1; min-width: 0; padding: 11px 0; font-size: 17px; -webkit-appearance: none; appearance: none; }
+  .row input.val:focus { color: var(--text); }
+  .row label.k { flex: none; }
+  .dates { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .dates input { flex: 1; min-width: 0; background: var(--card); border: 0; border-radius: 10px; padding: 8px 10px; font-size: 15px; }
+  .dates .link { font-size: 15px; flex: none; }
+  .sw { -webkit-appearance: none; appearance: none; width: 51px; height: 31px; border-radius: 16px; background: var(--fill2); position: relative; flex: none; cursor: pointer; transition: background .2s; margin: 0; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.15), 0 3px 1px rgba(0,0,0,.06); transition: transform .2s; }
+  .sw:checked { background: var(--green); } .sw:checked::after { transform: translateX(20px); }
+  .btnrow { display: flex; gap: 10px; margin-top: 14px; }
+  .btn { flex: 1; border: 0; border-radius: 12px; background: var(--card); color: var(--blue); font-weight: 600; padding: 13px; cursor: pointer; text-align: center; text-decoration: none; font-size: 17px; }
+  .btn.primary { background: var(--blue); color: #fff; }
+  .btn.plain { background: var(--fill); }
+
+  /* tab bar */
+  .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; background: var(--bar); border-top: .5px solid var(--sep);
+    -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); padding-bottom: env(safe-area-inset-bottom); }
+  .tabbar button { flex: 1; border: 0; background: none; color: var(--gray); display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 7px 0 5px; font-size: 10px; font-weight: 500; cursor: pointer; position: relative; }
+  .tabbar button svg { font-size: 25px; }
+  .tabbar button.on { color: var(--blue); }
+
+  /* sheets */
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 20; display: flex; align-items: flex-end; justify-content: center; animation: fade .2s; }
+  .sheet { background: var(--bg); width: 100%; max-width: 720px; max-height: 94vh; overflow: auto; border-radius: 12px 12px 0 0; padding: 0 16px calc(24px + env(safe-area-inset-bottom)); animation: up .28s cubic-bezier(.2,.8,.2,1); }
+  .sheet .nav { position: sticky; top: 0; background: var(--bg); display: flex; align-items: center; justify-content: space-between; padding: 8px 0 10px; z-index: 1; }
+  .sheet .grab { width: 36px; height: 5px; border-radius: 3px; background: var(--ter); margin: 6px auto 0; }
+  .sheet .nav b { font-size: 17px; font-weight: 600; text-align: center; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
+  .sheet .nav .link { min-width: 70px; } .sheet .nav .link:last-child { text-align: right; font-weight: 600; }
+  @keyframes up { from { transform: translateY(100%); } } @keyframes fade { from { opacity: 0; } }
+
+  .hud { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%) scale(.9); background: rgba(30,30,30,.86); color: #fff;
+    -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); padding: 14px 20px; border-radius: 14px; font-size: 15px; font-weight: 500;
+    opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; z-index: 30; max-width: 80%; text-align: center; }
+  .hud.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--fill2); border-top-color: var(--blue); animation: rot .8s linear infinite; flex: none; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  ol.steps { padding-left: 20px; margin: 0; font-size: 15px; line-height: 1.45; } ol.steps li { margin: 6px 0; }
+  code { font: 14px ui-monospace, Menlo, monospace; background: var(--fill); padding: 1px 4px; border-radius: 4px; }
 </style>
 </head>
 <body>
-<header>
-  <h1>Чеки <span class="row" style="flex:none;gap:6px">
-    <label class="btn primary" style="padding:6px 12px">＋ Файл<input type="file" id="file" accept="image/*,application/pdf" multiple style="display:none"></label>
-    <button class="btn" id="linkbtn" style="padding:6px 12px" aria-label="Чек по ссылке">🔗</button></span></h1>
-  <nav>
-    <button data-tab="docs" class="on">Документы</button>
-    <button data-tab="spend">Траты</button>
-    <button data-tab="bills">Счета</button>
-    <button data-tab="warr">Гарантии</button>
-    <button data-tab="med">Медицина</button>
-    <button data-tab="settings">Настройки</button>
-  </nav>
-</header>
+<div class="top">
+  <div class="acts">
+    <button class="round" id="gear" aria-label="Настройки"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    <button class="round" id="linkbtn" aria-label="Чек по ссылке"><svg class="i" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></button>
+    <label class="round fill" aria-label="Добавить файл"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><input type="file" id="file" accept="image/*,application/pdf" multiple></label>
+  </div>
+  <h1 id="title">Документы</h1>
+</div>
 <main>
   <div id="progress"></div>
   <section id="docs" class="on">
-    <input id="q" type="search" placeholder="Поиск: магазин, товар (утюг, מגבות), заметка…" style="margin-bottom:8px">
-    <div class="row" style="margin-bottom:10px;font-size:14px"><span class="muted" style="flex:none">Период</span><input type="date" id="dfrom"><span style="flex:none">—</span><input type="date" id="dto"><button class="btn" id="dclear" style="flex:none;padding:6px 10px" aria-label="Сбросить период">✕</button></div>
-    <div class="chips" id="kinds"></div>
-    <div class="chips" id="cats"></div>
+    <div class="search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="q" type="search" placeholder="Магазин, товар, заметка"></div>
+    <div class="seg" id="kinds"></div>
+    <div class="pills" id="cats"></div>
+    <div class="dates" id="drow" style="display:none"><input type="date" id="dfrom" aria-label="С даты"><span style="color:var(--sec)">—</span><input type="date" id="dto" aria-label="По дату"><button class="link" id="dclear">Сброс</button></div>
     <div id="list"></div>
   </section>
   <section id="spend">
-    <div class="chips" id="sp_units"></div>
-    <div class="row" id="sp_nav" style="margin-bottom:10px"><button class="btn" style="flex:none" data-step="-1" aria-label="Назад">‹</button><b id="sp_label" style="text-align:center"></b><button class="btn" style="flex:none" data-step="1" aria-label="Вперёд">›</button></div>
-    <div class="row" id="sp_custom" style="display:none;margin-bottom:10px"><input type="date" id="sp_from"><span style="flex:none">—</span><input type="date" id="sp_to"></div>
-    <div class="card"><div class="row" style="justify-content:space-between"><b id="sp_total"></b><button class="btn" id="sp_docs" style="flex:none;padding:5px 10px;font-size:14px">Документы →</button></div>
-      <div class="cols" id="sp_months"></div></div>
-    <div class="card"><b>По категориям</b><div id="sp_cats"></div></div>
-    <div class="card"><b>Где</b><div id="sp_vendors"></div></div>
-    <div class="card"><b>Что купили</b><input id="sp_q" type="search" placeholder="Фильтр: молоко, курица…" style="margin:8px 0"><div id="sp_items"></div></div>
+    <div class="seg" id="sp_units"></div>
+    <div class="stepper" id="sp_nav"><button class="round" data-step="-1" aria-label="Назад">‹</button><b id="sp_label"></b><button class="round" data-step="1" aria-label="Вперёд">›</button></div>
+    <div class="dates" id="sp_custom" style="display:none"><input type="date" id="sp_from"><span style="color:var(--sec)">—</span><input type="date" id="sp_to"></div>
+    <div class="hero"><div class="lbl" id="sp_sub"></div><div class="num" id="sp_total"></div><div class="cols" id="sp_months"></div></div>
+    <div class="btnrow" style="margin-top:12px"><button class="btn" id="sp_docs">Все документы за период</button></div>
+    <div class="hdr">По категориям</div><div class="group icons" id="sp_cats"></div>
+    <div class="hdr">Магазины</div><div class="group" id="sp_vendors"></div>
+    <div class="hdr">Что купили</div>
+    <div class="search" style="background:var(--card)"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="sp_q" type="search" placeholder="Молоко, курица…"></div>
+    <div class="group" id="sp_items"></div>
   </section>
-  <section id="bills">
-    <div class="chips" id="btypes"></div>
-    <div class="card" id="blist"></div>
-  </section>
+  <section id="bills"><div class="pills" id="btypes"></div><div id="blist"></div></section>
   <section id="warr"><div id="wlist"></div></section>
-  <section id="med">
-    <div class="chips" id="mfilter"></div>
-    <div class="card" id="mlist"></div>
-  </section>
+  <section id="med"><div class="seg" id="mfilter"></div><div id="mlist"></div></section>
   <section id="settings">
-    <div class="card">
-      <div class="set"><label for="s_food">Продуктовые чеки передавать в «Еду» (склад, список покупок, траты недели)</label><input type="checkbox" id="s_food"></div>
-      <div class="set"><label for="s_notify">Уведомления на телефон</label><input type="checkbox" id="s_notify"></div>
-      <div class="set"><label for="s_wdays">Напомнить о конце гарантии за, дней</label><input type="number" id="s_wdays" min="1" max="365"></div>
+    <div class="hdr">Общее</div>
+    <div class="group">
+      <div class="row"><div class="body"><div class="t">Передавать в «Еду»</div><div class="s">Продуктовые чеки → склад и список покупок</div></div><input type="checkbox" class="sw" id="s_food"></div>
+      <div class="row"><div class="body"><div class="t">Уведомления</div></div><input type="checkbox" class="sw" id="s_notify"></div>
+      <div class="row"><label class="k" for="s_wdays">Гарантия: напомнить за</label><input class="val" type="number" id="s_wdays" min="1" max="365" inputmode="numeric"><span style="color:var(--sec)">дн.</span></div>
     </div>
-    <div class="card"><b>С телефона: «Поделиться» → «Чек в Джарвис»</b>
-      <div class="muted" id="shareinfo" style="margin:6px 0"></div>
-      <div class="row" style="margin:6px 0"><input id="shareurl" readonly style="font-size:12px"><button class="btn" id="sharecopy" style="flex:none">Копировать</button></div>
-      <details><summary class="muted" style="cursor:pointer">Как собрать ярлык на iPhone (один раз, 2 минуты)</summary>
-      <ol style="padding-left:18px;font-size:14px;margin:8px 0">
-        <li>«Команды» → ＋ → назови «Чек в Джарвис». Внизу ⓘ → включи «Показывать на листе „Поделиться“» и выбери типы: Изображения, PDF, URL, Текст, Файлы.</li>
-        <li>Добавь действие <b>«Если»</b>: «Ввод команды» → «тип» → «является» → <b>Изображение</b>.</li>
-        <li>Внутри «Если»: <b>«Конвертировать изображение»</b> (Ввод команды → JPEG, качество 80%), затем <b>«Кодировать в Base64»</b> (результат конвертации).</li>
-        <li>В «Иначе»: <b>«Кодировать в Base64»</b> (Ввод команды).</li>
-        <li>После «Конец если»: <b>«Получить содержимое URL»</b> — адрес из поля выше, метод POST, тело JSON: ключ <code>file</code> = «Если результат», ключ <code>url</code> = «Ввод команды», ключ <code>name</code> = «Имя» Ввода команды.</li>
-        <li>По желанию: <b>«Показать уведомление»</b> «Отправил». Готовый результат придёт уведомлением от Home Assistant через 15–40 секунд.</li>
-      </ol>
-      <div class="muted">Работает для фото, скриншотов, PDF и ссылок из SMS. Адрес — секретный ключ: не публикуй его.</div></details></div>
-    <div class="card"><b>Данные</b><div class="muted" style="margin:6px 0">Оригиналы лежат в папке media/jarvis_checks на Home Assistant, разложены по годам и месяцам.</div>
-      <a class="btn" href="api/export.csv" download>Скачать всё в CSV</a></div>
+    <div class="hdr">С телефона</div>
+    <div class="group">
+      <div class="row"><div class="body"><div class="t">Адрес для ярлыка</div><div class="s" id="shareurl_view"></div></div><button class="link" id="sharecopy">Копировать</button></div>
+    </div>
+    <div class="ftr" id="shareinfo"></div>
+    <div class="hdr">Ярлык «Чек в Джарвис» на iPhone</div>
+    <div class="group"><div style="padding:12px 16px"><ol class="steps">
+      <li>«Команды» → ＋ → назови «Чек в Джарвис». Внизу ⓘ → «Показывать на листе „Поделиться“», типы: Изображения, PDF, URL, Текст, Файлы.</li>
+      <li>Действие <b>«Если»</b>: «Ввод команды» → тип → является → <b>Изображение</b>.</li>
+      <li>Внутри «Если»: <b>«Конвертировать изображение»</b> → JPEG 80%, затем <b>«Кодировать в Base64»</b>.</li>
+      <li>В «Иначе»: <b>«Кодировать в Base64»</b> (Ввод команды).</li>
+      <li>После «Конец если»: <b>«Получить содержимое URL»</b> — адрес выше, POST, JSON: <code>file</code> = «Если результат», <code>url</code> = «Ввод команды», <code>name</code> = «Имя».</li>
+    </ol></div></div>
+    <div class="ftr">Дальше в любом приложении: «Поделиться» → «Чек в Джарвис». Результат придёт уведомлением через 15–40 секунд. Адрес — секретный ключ, не публикуй его.</div>
+    <div class="hdr">Данные</div>
+    <div class="group"><a class="row tap" href="api/export.csv" download style="color:var(--blue);text-decoration:none"><div class="body">Скачать всё в CSV</div></a></div>
+    <div class="ftr">Оригиналы лежат на Home Assistant в media/jarvis_checks, по годам и месяцам.</div>
   </section>
 </main>
-<div class="toast" id="toast"></div>
+<nav class="tabbar">
+  <button data-tab="docs" class="on"><svg class="i" viewBox="0 0 24 24"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>Документы</button>
+  <button data-tab="spend"><svg class="i" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Траты</button>
+  <button data-tab="bills"><svg class="i" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Счета</button>
+  <button data-tab="warr"><svg class="i" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Гарантии</button>
+  <button data-tab="med"><svg class="i" viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg>Медицина</button>
+</nav>
+<div class="hud" id="toast"></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const money = (v) => v == null ? "" : Number(v).toLocaleString("ru-RU", {minimumFractionDigits: 0, maximumFractionDigits: 2}) + " ₪";
+const money = (v) => v == null ? "" : "₪ " + Number(v).toLocaleString("ru-RU", {minimumFractionDigits: Number.isInteger(+v) ? 0 : 2, maximumFractionDigits: 2});
 const MONTHS = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
-const mname = (ym) => { const [y, m] = ym.split("-"); return MONTHS[+m - 1] + " " + y; };
-const fdate = (d) => d ? new Date(d + "T12:00").toLocaleDateString("ru-RU", {day: "numeric", month: "short", year: "numeric"}) : "";
-const ICON = {receipt: "🧾", bill: "💡", warranty: "🛡", medical: "⚕️", other: "📄"};
-const BILL_ICON = {"Вода": "💧", "Электричество": "⚡", "Арнона": "🏠", "Газ": "🔥", "Интернет и связь": "📶", "Ваад байт": "🏢"};
+const mname = (ym) => { const [y, m] = ym.split("-"); const n = MONTHS[+m - 1]; return n[0].toUpperCase() + n.slice(1) + " " + y; };
+const fdate = (d) => d ? new Date(d + "T12:00").toLocaleDateString("ru-RU", {day: "numeric", month: "short", year: "numeric"}).replace(" г.", "") : "";
+const sdate = (d) => d ? new Date(d + "T12:00").toLocaleDateString("ru-RU", {day: "numeric", month: "short"}) : "";
+const P = {
+  doc: '<path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M14 2v6h6"/>',
+  receipt: '<path d="M5 2h14v20l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>', shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  cross: '<path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/>', drop: '<path d="M12 2.7 6.3 8.4a8 8 0 1 0 11.4 0z"/>',
+  home: '<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>', flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3.3.3 1.4 1.3 2.8 2.5 2.8z"/>',
+  wifi: '<path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0"/><circle cx="12" cy="19.5" r=".8"/>',
+  building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
+  cart: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2 2h3l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/>',
+  pill: '<path d="m10.5 20.5 10-10a4.9 4.9 0 1 0-7-7l-10 10a4.9 4.9 0 1 0 7 7zM8.5 8.5l7 7"/>', plug: '<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8z"/>',
+  shirt: '<path d="M20.4 3.5 16 2a4 4 0 0 1-8 0L3.6 3.5a2 2 0 0 0-1.3 2.3l.6 3.5a1 1 0 0 0 1 .8H6v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V10h2.2a1 1 0 0 0 1-.8l.6-3.5a2 2 0 0 0-1.4-2.2z"/>',
+  cup: '<path d="M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z"/><path d="M6 2v2M10 2v2M14 2v2"/>', car: '<path d="M5 17h14M6 17v2M18 17v2M3 13l2-6a2 2 0 0 1 2-1h10a2 2 0 0 1 2 1l2 6v4H3z"/><circle cx="7.5" cy="13.5" r=".5"/><circle cx="16.5" cy="13.5" r=".5"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>', heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8z"/>',
+  baby: '<circle cx="12" cy="8" r="5"/><path d="M9 7h.01M15 7h.01M10 10a3 3 0 0 0 4 0M5 21a7 7 0 0 1 14 0"/>', gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/>',
+  dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', tray: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>', alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',
+};
+const ic = (name) => `<svg class="i" viewBox="0 0 24 24">${P[name] || P.doc}</svg>`;
+const badge = (name, color) => `<div class="badge" style="background:var(--${color})">${ic(name)}</div>`;
+const KIND = {receipt: ["receipt", "green"], bill: ["bolt", "orange"], warranty: ["shield", "blue"], medical: ["cross", "pink"], other: ["doc", "gray"]};
+const BILL = {"Вода": ["drop", "cyan"], "Электричество": ["bolt", "yellow"], "Арнона": ["home", "purple"], "Газ": ["flame", "red"], "Интернет и связь": ["wifi", "indigo"], "Ваад байт": ["building", "teal"], "Другое": ["doc", "gray"]};
+const CAT = {"Продукты": ["cart", "green"], "Аптека и уход": ["pill", "pink"], "Дом и техника": ["plug", "blue"], "Одежда и обувь": ["shirt", "purple"],
+  "Кафе и рестораны": ["cup", "orange"], "Транспорт и топливо": ["car", "indigo"], "Коммунальные": ["home", "yellow"], "Связь и интернет": ["wifi", "cyan"],
+  "Медицина": ["heart", "red"], "Дети": ["baby", "mint"], "Развлечения и подарки": ["gift", "teal"], "Другое": ["dots", "gray"]};
+const docIcon = (d) => d.kind === "bill" ? (BILL[d.bill_type] || KIND.bill) : d.kind === "receipt" && CAT[d.category] ? CAT[d.category] : (KIND[d.kind] || KIND.other);
+const docBadge = (d) => badge(...docIcon(d));
+const bigBadge = (d) => { const [n, c] = docIcon(d); return `<div class="badge" style="background:var(--${c});width:52px;height:52px;border-radius:12px;font-size:28px">${ic(n)}</div>`; };
+const TITLES = {docs: "Документы", spend: "Траты", bills: "Счета", warr: "Гарантии", med: "Медицина", settings: "Настройки"};
 let META = {kinds: {}, categories: [], bill_types: []};
 const F = {q: "", kind: "", category: "", from: "", to: ""};
+let CUR = "docs";
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {headers: {"Content-Type": "application/json"}, ...opts});
@@ -154,93 +247,117 @@ async function api(path, opts = {}) {
   if (!res.ok) throw new Error(j.error || res.status);
   return j;
 }
-function toast(t, ms = 2600) { const e = $("toast"); e.textContent = t; e.classList.add("show"); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove("show"), ms); }
+function toast(t, ms = 1800) { const e = $("toast"); e.textContent = t; e.classList.add("show"); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove("show"), ms); }
+const empty = (icon, text) => `<div class="group"><div class="empty">${ic(icon)}${text}</div></div>`;
 
-document.querySelectorAll("nav button").forEach((b) => b.onclick = () => goTab(b.dataset.tab));
+document.querySelectorAll(".tabbar button").forEach((b) => b.onclick = () => goTab(b.dataset.tab));
+$("gear").onclick = () => goTab("settings");
 function goTab(t) {
-  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+  CUR = t;
+  document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll("main section").forEach((s) => s.classList.toggle("on", s.id === t));
+  $("title").textContent = TITLES[t]; window.scrollTo(0, 0);
   ({docs: loadDocs, spend: loadSpend, bills: loadBills, warr: loadWarr, med: loadMed, settings: loadSettings})[t]();
 }
-
-// ---------- documents ----------
-function chips(el, items, cur, set) {
+function seg(el, items, cur, set) {
   el.innerHTML = items.map(([v, label]) => `<button data-v="${esc(v)}" class="${v === cur ? "on" : ""}">${esc(label)}</button>`).join("");
   el.onclick = (e) => { const b = e.target.closest("button"); if (b) set(b.dataset.v); };
 }
+
+// ---------- documents ----------
 function renderFilters() {
-  chips($("kinds"), [["", "Все"], ...Object.entries(META.kinds)], F.kind, (v) => { F.kind = v; renderFilters(); loadDocs(); });
-  chips($("cats"), [["", "Все категории"], ...META.categories.map((c) => [c, c])], F.category, (v) => { F.category = v; renderFilters(); loadDocs(); });
+  seg($("kinds"), [["", "Все"], ["receipt", "Чеки"], ["bill", "Счета"], ["medical", "Медицина"], ["other", "Другое"]], F.kind, (v) => { F.kind = v; renderFilters(); loadDocs(); });
+  const per = F.from || F.to ? `${F.from ? sdate(F.from) : "…"} – ${F.to ? sdate(F.to) : "…"}` : "Период";
+  seg($("cats"), [["@period", per], ["", "Все категории"], ...META.categories.map((c) => [c, c])], F.category, (v) => {
+    if (v === "@period") { const r = $("drow"); r.style.display = r.style.display === "none" ? "" : "none"; return; }
+    F.category = v; renderFilters(); loadDocs(); });
+  const pb = $("cats").querySelector('[data-v="@period"]'); pb.classList.toggle("on", !!(F.from || F.to)); pb.insertAdjacentHTML("afterbegin", '<svg class="i" viewBox="0 0 24 24" style="margin-right:4px;vertical-align:-2px"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>');
 }
 let qTimer;
-$("dfrom").onchange = () => { F.from = $("dfrom").value; loadDocs(); };
-$("dto").onchange = () => { F.to = $("dto").value; loadDocs(); };
-$("dclear").onclick = () => { F.from = F.to = ""; $("dfrom").value = $("dto").value = ""; loadDocs(); };
-function setDocsFilter(o) { Object.assign(F, {q: "", kind: "", category: "", from: "", to: ""}, o); $("q").value = F.q; $("dfrom").value = F.from; $("dto").value = F.to; renderFilters(); goTab("docs"); }
+$("dfrom").onchange = () => { F.from = $("dfrom").value; renderFilters(); loadDocs(); };
+$("dto").onchange = () => { F.to = $("dto").value; renderFilters(); loadDocs(); };
+$("dclear").onclick = () => { F.from = F.to = ""; $("dfrom").value = $("dto").value = ""; $("drow").style.display = "none"; renderFilters(); loadDocs(); };
+function setDocsFilter(o) { Object.assign(F, {q: "", kind: "", category: "", from: "", to: ""}, o); $("q").value = F.q; $("dfrom").value = F.from; $("dto").value = F.to;
+  $("drow").style.display = F.from || F.to ? "" : "none"; renderFilters(); goTab("docs"); }
 $("q").oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(() => { F.q = $("q").value.trim(); loadDocs(); }, 300); };
 function docRow(d, hits) {
-  const sub = d.kind === "bill" ? [d.bill_type, d.period_from && d.period_to ? `${fdate(d.period_from)} – ${fdate(d.period_to)}` : "", d.consumption ? `${d.consumption} ${d.consumption_unit || ""}` : ""]
-    : [d.category, d.n_items ? d.n_items + " поз." : ""];
-  return `<div class="doc" onclick="openDoc(${d.id})"><div class="ic">${d.kind === "bill" ? (BILL_ICON[d.bill_type] || ICON.bill) : ICON[d.kind] || "📄"}</div>
-    <div class="b"><div class="t">${esc(d.vendor || "?")}</div><div class="muted">${esc(fdate(d.doc_date))} · ${sub.filter(Boolean).map(esc).join(" · ")}</div>
-    ${(hits || []).slice(0, 3).map((i) => `<div class="hit">↳ ${esc(i.name_ru || i.name_he)}${i.price != null ? " — " + money(i.price) : ""}</div>`).join("")}</div>
-    <div class="s">${money(d.total)}${d.reimburse === "to_submit" ? '<div><span class="tag warn">на возврат</span></div>' : ""}</div></div>`;
+  const sub = d.kind === "bill" ? [d.bill_type, d.period_from && d.period_to ? `${sdate(d.period_from)} – ${sdate(d.period_to)}` : sdate(d.doc_date), d.consumption ? `${d.consumption} ${d.consumption_unit || ""}` : ""]
+    : [sdate(d.doc_date), d.category !== "Другое" ? d.category : "", d.n_items ? d.n_items + " поз." : ""];
+  return `<div class="row tap ic" onclick="openDoc(${d.id})">${docBadge(d)}
+    <div class="body"><div class="t">${esc(d.vendor || "?")}</div><div class="s">${sub.filter(Boolean).map(esc).join(" · ")}</div>
+    ${(hits || []).slice(0, 3).map((i) => `<div class="hit">${esc(i.name_ru || i.name_he)}${i.price != null ? " · " + money(i.price) : ""}</div>`).join("")}</div>
+    <div class="v strong">${money(d.total)}${d.reimburse === "to_submit" ? '<div><span class="tag orange">на возврат</span></div>' : ""}</div><span class="chev">❯</span></div>`;
 }
 async function loadDocs() {
   const p = new URLSearchParams(Object.entries(F).filter(([, v]) => v));
   try {
     const r = await api("api/docs?" + p);
+    const filtered = F.q || F.from || F.to || F.kind || F.category;
+    if (!r.docs.length) { $("list").innerHTML = filtered ? empty("alert", "Ничего не нашлось") : empty("tray", "Пока пусто.<br>Нажми ＋ — фото, скриншот или PDF,<br>или 🔗 — ссылка на электронный чек."); return; }
     const sum = r.docs.reduce((a, d) => a + (d.total || 0), 0);
-    const head = (F.q || F.from || F.to || F.kind || F.category) && r.docs.length ? `<div class="muted" style="margin:0 2px 4px">Найдено ${r.docs.length} на ${money(sum)}</div>` : "";
-    if (!r.docs.length) { $("list").innerHTML = `<div class="card empty">${F.q || F.kind || F.category || F.from || F.to ? "Ничего не нашлось" : "Пока пусто. Нажми «＋ Файл» — фото, скриншот или PDF, или 🔗 для ссылки на электронный чек."}</div>`; return; }
     const groups = {};
-    r.docs.forEach((d) => (groups[(d.doc_date || "????-??").slice(0, 7)] = groups[(d.doc_date || "????-??").slice(0, 7)] || []).push(d));
-    $("list").innerHTML = head + Object.entries(groups).map(([m, ds]) => `<div class="mhead"><span>${m.includes("?") ? "Без даты" : mname(m)}</span><span>${money(ds.reduce((s, d) => s + (d.kind === "warranty" ? 0 : d.total || 0), 0))}</span></div>
-      <div class="card">${ds.map((d) => docRow(d, r.matches[d.id])).join("")}</div>`).join("");
-  } catch (e) { $("list").innerHTML = `<div class="card empty">Ошибка: ${esc(e.message)}</div>`; }
+    r.docs.forEach((d) => { const k = (d.doc_date || "????-??").slice(0, 7); (groups[k] = groups[k] || []).push(d); });
+    $("list").innerHTML = (filtered ? `<div class="ftr" style="margin:0 16px 4px">Найдено ${r.docs.length} · ${money(sum)}</div>` : "")
+      + Object.entries(groups).map(([m, ds]) => `<div class="hdr"><span>${m.includes("?") ? "Без даты" : mname(m)}</span><span>${money(ds.reduce((s, d) => s + (d.total || 0), 0))}</span></div>
+      <div class="group">${ds.map((d) => docRow(d, r.matches[d.id])).join("")}</div>`).join("");
+  } catch (e) { $("list").innerHTML = empty("alert", "Ошибка: " + esc(e.message)); }
 }
 
 // ---------- one document ----------
+function sheet(title, left, right, body) {
+  const box = document.createElement("div"); box.className = "modal";
+  box.innerHTML = `<div class="sheet"><div class="grab"></div><div class="nav"><button class="link" data-l>${left}</button><b>${esc(title)}</b><button class="link" data-r>${right || ""}</button></div>${body}</div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => { if (e.target === box) box.remove(); };
+  box.querySelector("[data-l]").onclick = () => box.remove();
+  return box;
+}
+const field = (label, input) => `<div class="row"><label class="k">${label}</label>${input}</div>`;
 window.openDoc = async (id) => {
   const d = await api("api/doc?id=" + id);
   const opt = (list, cur) => list.map((v) => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
   const kindOpt = Object.entries(META.kinds).map(([k, v]) => `<option value="${k}" ${k === d.kind ? "selected" : ""}>${v}</option>`).join("");
-  const box = document.createElement("div"); box.className = "modal";
-  box.innerHTML = `<div class="sheet">
-    <div class="row" style="justify-content:space-between;margin-bottom:6px"><b style="flex:1">${esc(d.vendor)}</b><button class="btn" style="flex:none" data-x>✕</button></div>
-    ${d.vendor_he ? `<div class="muted" dir="rtl" style="text-align:right">${esc(d.vendor_he)}</div>` : ""}
-    <div class="card">
-      <div class="row"><div class="field"><label>Тип</label><select data-f="kind">${kindOpt}</select></div><div class="field"><label>Дата</label><input type="date" data-f="doc_date" value="${esc(d.doc_date)}"></div></div>
-      <div class="field"><label>Магазин / организация</label><input data-f="vendor" value="${esc(d.vendor)}"></div>
-      <div class="row"><div class="field"><label>Категория</label><select data-f="category">${opt(META.categories, d.category)}</select></div><div class="field"><label>Сумма, ₪</label><input data-f="total" inputmode="decimal" value="${d.total ?? ""}"></div></div>
-      ${d.kind === "bill" ? `<div class="row"><div class="field"><label>Счёт за</label><select data-f="bill_type">${opt(META.bill_types, d.bill_type)}</select></div><div class="field"><label>Оплатить до</label><input type="date" data-f="due_date" value="${esc(d.due_date || "")}"></div></div>
-        <div class="row"><div class="field"><label>Период с</label><input type="date" data-f="period_from" value="${esc(d.period_from || "")}"></div><div class="field"><label>по</label><input type="date" data-f="period_to" value="${esc(d.period_to || "")}"></div></div>
-        <div class="row"><div class="field"><label>Расход</label><input data-f="consumption" inputmode="decimal" value="${d.consumption ?? ""}"></div><div class="field"><label>Единица</label><input data-f="consumption_unit" value="${esc(d.consumption_unit || "")}"></div></div>` : ""}
-      ${d.kind === "medical" || d.reimburse ? `<div class="row"><div class="field"><label>Возврат</label><select data-f="reimburse">${[["", "не нужен"], ["to_submit", "подать"], ["submitted", "подано"], ["refunded", "вернули"]].map(([v, l]) => `<option value="${v}" ${v === (d.reimburse || "") ? "selected" : ""}>${l}</option>`).join("")}</select></div><div class="field"><label>Вернули, ₪</label><input data-f="reimbursed" inputmode="decimal" value="${d.reimbursed ?? ""}"></div></div>
-        <div class="field"><label>На кого</label><input data-f="person" value="${esc(d.person || "")}"></div>` : ""}
-      <div class="field"><label>Заметка</label><input data-f="notes" value="${esc(d.notes || "")}"></div>
-      <div class="row" style="margin-top:8px"><button class="btn primary" data-save>Сохранить</button><a class="btn" href="api/file?id=${d.id}" target="_blank">Оригинал</a></div>
+  const box = sheet(d.vendor, "Закрыть", "Готово", `
+    <div style="display:flex;align-items:center;gap:12px;margin:4px 0 6px">${bigBadge(d)}
+      <div><div style="font-size:28px;font-weight:700">${money(d.total)}</div><div style="color:var(--sec);font-size:15px">${esc(fdate(d.doc_date))}${d.vendor_he ? " · " + esc(d.vendor_he) : ""}</div></div></div>
+    <div class="btnrow" style="margin:10px 0 0"><a class="btn" href="api/file?id=${d.id}" target="_blank">Оригинал</a>${d.category === "Продукты" && !d.food_sent ? `<button class="btn" data-food>В «Еду»</button>` : ""}</div>
+    <div class="hdr">Документ</div>
+    <div class="group">
+      ${field("Тип", `<select class="val" data-f="kind">${kindOpt}</select>`)}
+      ${field("Магазин", `<input class="val" data-f="vendor" value="${esc(d.vendor)}">`)}
+      ${field("Дата", `<input class="val" type="date" data-f="doc_date" value="${esc(d.doc_date)}">`)}
+      ${field("Сумма, ₪", `<input class="val" data-f="total" inputmode="decimal" value="${d.total ?? ""}">`)}
+      ${field("Категория", `<select class="val" data-f="category">${opt(META.categories, d.category)}</select>`)}
+      ${field("Заметка", `<input class="val" data-f="notes" placeholder="—" value="${esc(d.notes || "")}">`)}
     </div>
-    <div class="card"><b>🛡 Гарантии</b>
-      ${d.warranties.length ? d.warranties.map((w) => `<div class="item"><span>${esc(w.product)}</span><span>до ${esc(fdate(w.until))}</span></div>`).join("") : '<div class="muted" style="margin:4px 0">Нет. Нажми 🛡 у вещи в списке позиций или добавь на весь документ.</div>'}
-      <button class="btn" data-wdoc style="margin-top:6px">＋ Гарантия на весь документ</button></div>
-    ${d.items.length ? `<div class="card"><b>Позиции · ${d.items.length}</b>${d.items.map((i) => `<div class="item"><div><div>${i.tech ? "🔌 " : ""}${esc(i.name_ru || i.name_he)}</div>${i.name_ru ? `<div class="he">${esc(i.name_he)}</div>` : ""}</div><div style="white-space:nowrap;text-align:right">${i.qty && i.qty != 1 ? esc(i.qty) + (i.unit === "кг" ? " кг · " : " × ") : ""}${money(i.price)}
-      ${i.warranty_id ? `<div class="muted">🛡 до ${esc(fdate(i.warranty_until))}</div>` : `<div><button class="btn" style="padding:2px 8px;font-size:12px;margin-top:2px" data-witem="${i.id}">🛡</button></div>`}</div></div>`).join("")}</div>` : ""}
-    <div class="muted" style="margin:4px 2px 10px">Источник: ${esc(d.source || "")} · добавлено ${esc((d.created || "").replace("T", " "))}${d.food_sent ? " · передано в «Еду»" : ""}</div>
-    <div class="row">${d.category === "Продукты" && !d.food_sent ? `<button class="btn" data-food>В «Еду»</button>` : ""}<button class="btn" data-del style="color:var(--danger)">Удалить</button></div>
-  </div>`;
-  document.body.appendChild(box);
+    ${d.kind === "bill" ? `<div class="hdr">Счёт</div><div class="group">
+      ${field("За что", `<select class="val" data-f="bill_type">${opt(META.bill_types, d.bill_type)}</select>`)}
+      ${field("Период с", `<input class="val" type="date" data-f="period_from" value="${esc(d.period_from || "")}">`)}
+      ${field("по", `<input class="val" type="date" data-f="period_to" value="${esc(d.period_to || "")}">`)}
+      ${field("Оплатить до", `<input class="val" type="date" data-f="due_date" value="${esc(d.due_date || "")}">`)}
+      ${field("Расход", `<input class="val" data-f="consumption" inputmode="decimal" value="${d.consumption ?? ""}">`)}
+      ${field("Единица", `<input class="val" data-f="consumption_unit" value="${esc(d.consumption_unit || "")}">`)}</div>` : ""}
+    ${d.kind === "medical" || d.reimburse ? `<div class="hdr">Возврат</div><div class="group">
+      ${field("Статус", `<select class="val" data-f="reimburse">${[["", "не нужен"], ["to_submit", "подать"], ["submitted", "подано"], ["refunded", "вернули"]].map(([v, l]) => `<option value="${v}" ${v === (d.reimburse || "") ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+      ${field("Вернули, ₪", `<input class="val" data-f="reimbursed" inputmode="decimal" placeholder="—" value="${d.reimbursed ?? ""}">`)}
+      ${field("На кого", `<input class="val" data-f="person" placeholder="—" value="${esc(d.person || "")}">`)}</div>` : ""}
+    <div class="hdr">Гарантия</div>
+    <div class="group">${d.warranties.map((w) => `<div class="row ic">${badge("shield", "blue")}<div class="body"><div class="t">${esc(w.product)}</div></div><div class="v">до ${esc(fdate(w.until))}</div></div>`).join("")}
+      <div class="row tap" data-wdoc><div class="body" style="color:var(--blue)">Добавить гарантию</div></div></div>
+    ${d.items.length ? `<div class="hdr"><span>Позиции</span><span>${d.items.length}</span></div><div class="group">${d.items.map((i) => `<div class="row">
+      <div class="body"><div class="t">${esc(i.name_ru || i.name_he)}</div><div class="s">${i.name_ru ? `<span dir="rtl">${esc(i.name_he)}</span>` : ""}${i.qty && i.qty != 1 ? (i.name_ru ? " · " : "") + esc(i.qty) + (i.unit === "кг" ? " кг" : " шт") : ""}</div></div>
+      <div class="v strong">${money(i.price)}${i.warranty_id ? `<div><span class="tag green">гарантия до ${esc(sdate(i.warranty_until))}</span></div>` : i.tech ? `<div><button class="link" style="font-size:13px" data-witem="${i.id}">На гарантию</button></div>` : ""}</div></div>`).join("")}</div>` : ""}
+    <div class="ftr">Источник: ${esc(d.source || "")} · добавлено ${esc((d.created || "").replace("T", " ").slice(0, 16))}${d.food_sent ? " · передано в «Еду»" : ""}</div>
+    <div class="group" style="margin-top:22px"><div class="row tap" data-del><div class="body danger" style="text-align:center">Удалить документ</div></div></div>`);
   const close = () => box.remove();
-  box.onclick = (e) => { if (e.target === box) close(); };
-  box.querySelector("[data-x]").onclick = close;
-  box.querySelector("[data-save]").onclick = async () => {
+  box.querySelector("[data-r]").onclick = async () => {
     const body = {id};
     box.querySelectorAll("[data-f]").forEach((el) => body[el.dataset.f] = el.value === "" ? null : el.value);
     await api("api/doc", {method: "POST", body: JSON.stringify(body)});
     close(); toast("Сохранено"); refresh();
   };
   box.querySelector("[data-del]").onclick = async () => {
-    if (!confirm("Удалить документ и его файл? Это не отменить.")) return;
+    if (!confirm("Удалить документ и его оригинал? Это не отменить.")) return;
     await api("api/doc/delete", {method: "POST", body: JSON.stringify({id})}); close(); toast("Удалено"); refresh();
   };
   box.querySelector("[data-wdoc]").onclick = () => { close(); addWarranty({doc_id: id, product: d.vendor, doc_date: d.doc_date}); };
@@ -251,7 +368,7 @@ window.openDoc = async (id) => {
   const fb = box.querySelector("[data-food]");
   if (fb) fb.onclick = async () => { await api("api/doc/food", {method: "POST", body: JSON.stringify({id})}); close(); toast("Отправлено в «Еду»"); };
 };
-function refresh() { const t = document.querySelector("nav button.on").dataset.tab; goTab(t); warrBadge(); }
+function refresh() { goTab(CUR); warrBadge(); }
 
 // ---------- adding ----------
 function shrink(file) {
@@ -271,36 +388,42 @@ function shrink(file) {
 function addedText(r) {
   if (r.duplicate) return `Уже есть: ${r.doc.vendor} ${money(r.doc.total)}`;
   const d = r.doc;
-  return `${ICON[d.kind] || ""} ${d.vendor} · ${money(d.total)}${r.food === "sent" ? " · ушло в «Еду»" : ""}${r.possible_duplicate ? " · похоже на повтор" : ""}${(r.tech || []).length ? " · 🔌 " + r.tech.slice(0, 3).join(", ") + " — во вкладке «Гарантии»" : ""}`;
+  return `${d.vendor} · ${money(d.total)}${r.food === "sent" ? " · ушло в «Еду»" : ""}${r.possible_duplicate ? " · похоже на повтор" : ""}${(r.tech || []).length ? " · техника: " + r.tech.slice(0, 3).join(", ") + " — см. «Гарантии»" : ""}`;
+}
+function progress(lines) {
+  $("progress").innerHTML = `<div class="group" style="margin:6px 0 12px">${lines.map((l) => `<div class="row">${l.state === "run" ? '<div class="spin"></div>' : l.state === "ok" ? `<span style="color:var(--green)">${ic("check")}</span>` : l.state === "err" ? `<span style="color:var(--red)">${ic("x")}</span>` : '<span style="width:18px"></span>'}
+    <div class="body"><div class="t" style="font-size:15px">${esc(l.name)}</div><div class="s" style="white-space:normal">${esc(l.text)}</div></div></div>`).join("")}</div>`;
 }
 $("file").onchange = async (e) => {
   const files = [...e.target.files]; e.target.value = ""; if (!files.length) return;
-  const prog = $("progress");
-  const lines = files.map((f) => ({name: f.name, text: "жду…"}));
-  const draw = () => prog.innerHTML = `<div class="card">${lines.map((l) => `<div class="prog">${esc(l.name)}: ${esc(l.text)}</div>`).join("")}</div>`;
-  draw();
+  if (CUR !== "docs") goTab("docs");
+  const lines = files.map((f) => ({name: f.name || "Фото", text: "в очереди", state: ""}));
+  progress(lines);
   for (const [n, f] of files.entries()) {
-    lines[n].text = "читаю (15–40 с)…"; draw();
+    lines[n].text = "Читаю… 15–40 секунд"; lines[n].state = "run"; progress(lines);
     try {
       const body = await shrink(f);
       const res = await fetch("api/upload", {method: "POST", headers: {"Content-Type": f.type === "application/pdf" ? "application/pdf" : "image/jpeg", "X-Filename": encodeURIComponent(f.name)}, body});
       const j = await res.json(); if (!res.ok) throw new Error(j.error || res.status);
-      lines[n].text = "✓ " + addedText(j);
-    } catch (err) { lines[n].text = "✗ " + err.message; }
-    draw();
+      lines[n].text = addedText(j); lines[n].state = "ok";
+    } catch (err) { lines[n].text = err.message; lines[n].state = "err"; }
+    progress(lines);
   }
-  setTimeout(() => prog.innerHTML = "", 8000);
+  setTimeout(() => $("progress").innerHTML = "", 9000);
   refresh();
 };
 $("linkbtn").onclick = async () => {
   let url = "";
   try { url = (await navigator.clipboard.readText()) || ""; } catch (e) {}
-  if (!/^https?:\/\//.test(url.trim())) url = prompt("Вставь ссылку на чек (из SMS или письма):", "") || "";
+  if (!/^https?:\/\//.test(url.trim())) url = prompt("Ссылка на чек (из SMS):", "") || "";
   if (!url.trim()) return;
-  $("progress").innerHTML = '<div class="card prog">🔗 Открываю чек по ссылке… 15–40 секунд</div>';
-  try { const r = await api("api/link", {method: "POST", body: JSON.stringify({url})}); $("progress").innerHTML = `<div class="card prog">✓ ${esc(addedText(r))}</div>`; }
-  catch (err) { $("progress").innerHTML = `<div class="card prog">✗ ${esc(err.message)}</div>`; }
-  setTimeout(() => $("progress").innerHTML = "", 8000);
+  if (CUR !== "docs") goTab("docs");
+  const line = {name: "Чек по ссылке", text: "Открываю… 15–40 секунд", state: "run"};
+  progress([line]);
+  try { const r = await api("api/link", {method: "POST", body: JSON.stringify({url})}); line.text = addedText(r); line.state = "ok"; }
+  catch (err) { line.text = err.message; line.state = "err"; }
+  progress([line]);
+  setTimeout(() => $("progress").innerHTML = "", 9000);
   refresh();
 };
 
@@ -309,28 +432,30 @@ const SP = {unit: "month", anchor: new Date(), from: "", to: ""};
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 function spRange() {
   const a = new Date(SP.anchor.getFullYear(), SP.anchor.getMonth(), SP.anchor.getDate());
-  if (SP.unit === "day") return [iso(a), iso(a), a.toLocaleDateString("ru-RU", {weekday: "short", day: "numeric", month: "long", year: "numeric"})];
+  if (SP.unit === "day") return [iso(a), iso(a), a.toLocaleDateString("ru-RU", {weekday: "short", day: "numeric", month: "long"})];
   if (SP.unit === "week") { const s = new Date(a); s.setDate(a.getDate() - a.getDay()); const e = new Date(s); e.setDate(s.getDate() + 6);
-    return [iso(s), iso(e), `${s.toLocaleDateString("ru-RU", {day: "numeric", month: "short"})} – ${e.toLocaleDateString("ru-RU", {day: "numeric", month: "short", year: "numeric"})}`]; }
+    return [iso(s), iso(e), `${s.toLocaleDateString("ru-RU", {day: "numeric", month: "short"})} – ${e.toLocaleDateString("ru-RU", {day: "numeric", month: "short"})}`]; }
   if (SP.unit === "month") { const s = new Date(a.getFullYear(), a.getMonth(), 1), e = new Date(a.getFullYear(), a.getMonth() + 1, 0); return [iso(s), iso(e), mname(iso(s).slice(0, 7))]; }
-  if (SP.unit === "year") return [`${a.getFullYear()}-01-01`, `${a.getFullYear()}-12-31`, `${a.getFullYear()} год`];
+  if (SP.unit === "year") return [`${a.getFullYear()}-01-01`, `${a.getFullYear()}-12-31`, `${a.getFullYear()}`];
   return [SP.from, SP.to, "Свой период"];
 }
-chips($("sp_units"), [["day", "День"], ["week", "Неделя"], ["month", "Месяц"], ["year", "Год"], ["custom", "Свой"]], SP.unit, () => {});
-$("sp_units").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; SP.unit = b.dataset.v;
-  if (SP.unit === "custom" && !SP.from) { const [f, t] = [iso(new Date(new Date().getFullYear(), new Date().getMonth(), 1)), iso(new Date())]; SP.from = f; SP.to = t; $("sp_from").value = f; $("sp_to").value = t; }
-  loadSpend(); };
+seg($("sp_units"), [["day", "День"], ["week", "Неделя"], ["month", "Месяц"], ["year", "Год"], ["custom", "Период"]], SP.unit, (v) => {
+  SP.unit = v;
+  if (v === "custom" && !SP.from) { const f = iso(new Date(new Date().getFullYear(), new Date().getMonth(), 1)), t = iso(new Date()); SP.from = f; SP.to = t; $("sp_from").value = f; $("sp_to").value = t; }
+  loadSpend(); });
 $("sp_nav").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; const k = +b.dataset.step, a = SP.anchor;
   SP.anchor = SP.unit === "day" ? new Date(a.getFullYear(), a.getMonth(), a.getDate() + k) : SP.unit === "week" ? new Date(a.getFullYear(), a.getMonth(), a.getDate() + 7 * k)
     : SP.unit === "month" ? new Date(a.getFullYear(), a.getMonth() + k, 1) : new Date(a.getFullYear() + k, 0, 1); loadSpend(); };
 $("sp_from").onchange = $("sp_to").onchange = () => { SP.from = $("sp_from").value; SP.to = $("sp_to").value; loadSpend(); };
 $("sp_q").oninput = () => drawItems();
 let SPDATA = null;
+const qtyText = (i) => i.unit === "кг" ? `${Math.round(i.qty * 1000) / 1000} кг` : `${Math.round(i.qty * 100) / 100} шт`;
 function drawItems() {
   const q = $("sp_q").value.trim().toLowerCase();
   const rows = (SPDATA.items || []).filter((i) => !q || (i.name || "").toLowerCase().includes(q));
-  $("sp_items").innerHTML = rows.length ? `<table><tr><th>Товар</th><th class="r">Сколько</th><th class="r">Сумма</th></tr>${rows.slice(0, 100).map((i) => `<tr style="cursor:pointer" onclick="setDocsFilter({q: ${esc(JSON.stringify(i.name))}, from: '${SPDATA.from}', to: '${SPDATA.to}'})"><td>${esc(i.name)}${i.times > 1 ? ` <span class="muted">· ${i.times} раза</span>` : ""}</td><td class="r">${i.unit === "кг" ? esc(i.qty) + " кг" : esc(Math.round(i.qty * 100) / 100) + " шт"}</td><td class="r">${money(i.total)}</td></tr>`).join("")}</table>`
-    : '<div class="empty">Позиций нет</div>';
+  $("sp_items").innerHTML = rows.length ? rows.slice(0, 100).map((i) => `<div class="row tap" onclick="setDocsFilter({q: ${esc(JSON.stringify(i.name))}, from: '${SPDATA.from}', to: '${SPDATA.to}'})">
+      <div class="body"><div class="t">${esc(i.name)}</div><div class="s">${qtyText(i)}${i.times > 1 ? ` · ${i.times} раза` : ""}</div></div><div class="v strong">${money(i.total)}</div></div>`).join("")
+    : `<div class="empty">Позиций нет</div>`;
 }
 async function loadSpend() {
   [...$("sp_units").children].forEach((b) => b.classList.toggle("on", b.dataset.v === SP.unit));
@@ -338,68 +463,75 @@ async function loadSpend() {
   const [from, to, label] = spRange(); $("sp_label").textContent = label;
   if (!from || !to) return;
   const r = SPDATA = await api(`api/stats?from=${from}&to=${to}`);
-  $("sp_total").textContent = `${money(r.total)} · ${r.docs} док.`;
+  $("sp_sub").textContent = `Потрачено · ${r.docs} ${r.docs % 10 === 1 && r.docs % 100 !== 11 ? "документ" : r.docs % 10 >= 2 && r.docs % 10 <= 4 && (r.docs % 100 < 10 || r.docs % 100 >= 20) ? "документа" : "документов"}`;
+  $("sp_total").textContent = money(r.total);
   $("sp_docs").onclick = () => setDocsFilter({from: r.from, to: r.to});
   const max = Math.max(1, ...r.months.map((m) => m.total));
-  $("sp_months").innerHTML = r.months.map((m) => `<div class="${SP.unit === "month" && from.startsWith(m.month) ? "on" : ""}" title="${mname(m.month)}: ${money(m.total)}" onclick="SP.unit='month';SP.anchor=new Date('${m.month}-15T12:00');loadSpend()"><span class="c" style="height:${Math.round(m.total / max * 90)}px"></span>${MONTHS[+m.month.slice(5) - 1].slice(0, 3)}</div>`).join("");
-  const cmax = Math.max(1, ...r.categories.map((c) => c.total));
-  $("sp_cats").innerHTML = r.categories.length ? r.categories.map((c) => `<div class="bar" style="cursor:pointer" onclick="setDocsFilter({category: ${esc(JSON.stringify(c.category))}, from: '${r.from}', to: '${r.to}'})"><span class="n">${esc(c.category)} <span class="muted">· ${c.n}</span></span><span class="v"><div style="width:${Math.round(c.total / cmax * 100)}%"></div></span><span class="a">${money(c.total)}</span></div>`).join("")
-    : '<div class="empty">За этот период документов нет</div>';
-  $("sp_vendors").innerHTML = (r.vendors || []).length ? r.vendors.map((v) => `<div class="item" style="cursor:pointer" onclick="setDocsFilter({q: ${esc(JSON.stringify(v.vendor))}, from: '${r.from}', to: '${r.to}'})"><span>${esc(v.vendor)} <span class="muted">· ${v.n}</span></span><span>${money(v.total)}</span></div>`).join("") : '<div class="muted">—</div>';
+  $("sp_months").innerHTML = r.months.map((m) => `<div class="${from.slice(0, 7) <= m.month && m.month <= to.slice(0, 7) ? "on" : ""}" title="${mname(m.month)}: ${money(m.total)}" onclick="SP.unit='month';SP.anchor=new Date('${m.month}-15T12:00');loadSpend()"><span class="c" style="height:${Math.max(3, Math.round(m.total / max * 92))}px"></span>${MONTHS[+m.month.slice(5) - 1].slice(0, 3)}</div>`).join("");
+  const total = Math.max(1, r.total);
+  $("sp_cats").innerHTML = r.categories.length ? r.categories.map((c) => { const [icn, col] = CAT[c.category] || CAT["Другое"];
+    return `<div class="row tap ic" onclick="setDocsFilter({category: ${esc(JSON.stringify(c.category))}, from: '${r.from}', to: '${r.to}'})">${badge(icn, col)}
+      <div class="body"><div class="t">${esc(c.category)}</div><div class="meter"><div style="width:${Math.max(2, Math.round(c.total / total * 100))}%;background:var(--${col})"></div></div></div>
+      <div class="v strong">${money(c.total)}<div class="s" style="font-size:13px;color:var(--sec)">${Math.round(c.total / total * 100)}%</div></div></div>`; }).join("")
+    : `<div class="empty">За этот период документов нет</div>`;
+  $("sp_vendors").innerHTML = (r.vendors || []).length ? r.vendors.map((v) => `<div class="row tap" onclick="setDocsFilter({q: ${esc(JSON.stringify(v.vendor))}, from: '${r.from}', to: '${r.to}'})"><div class="body"><div class="t">${esc(v.vendor)}</div></div><div class="v">${v.n > 1 ? v.n + " · " : ""}<span style="color:var(--text)">${money(v.total)}</span></div><span class="chev">❯</span></div>`).join("") : `<div class="empty">—</div>`;
   drawItems();
 }
 
 // ---------- bills ----------
 let BTYPE = "";
 async function loadBills() {
-  chips($("btypes"), [["", "Все"], ...META.bill_types.map((t) => [t, (BILL_ICON[t] || "") + " " + t])], BTYPE, (v) => { BTYPE = v; loadBills(); });
+  seg($("btypes"), [["", "Все"], ...META.bill_types.filter((t) => t !== "Другое").map((t) => [t, t])], BTYPE, (v) => { BTYPE = v; loadBills(); });
   const r = await api("api/bills" + (BTYPE ? "?type=" + encodeURIComponent(BTYPE) : ""));
-  $("blist").innerHTML = r.bills.length ? `<table><tr><th>Период</th><th>Что</th><th class="r">Расход</th><th class="r">Сумма</th></tr>${r.bills.map((b) => `<tr onclick="openDoc(${b.id})" style="cursor:pointer"><td>${b.period_from && b.period_to ? esc(fdate(b.period_from)) + " – " + esc(fdate(b.period_to)) : esc(fdate(b.doc_date))}${b.due_date ? `<div class="muted">оплатить до ${esc(fdate(b.due_date))}</div>` : ""}</td><td>${BILL_ICON[b.bill_type] || ""} ${esc(b.bill_type || b.vendor)}</td><td class="r">${b.consumption != null ? esc(b.consumption) + " " + esc(b.consumption_unit || "") : ""}</td><td class="r">${money(b.total)}</td></tr>`).join("")}</table>`
-    : '<div class="empty">Счетов пока нет. Загрузи счёт за воду, электричество или арнону — он появится здесь с периодом и расходом.</div>';
+  $("blist").innerHTML = r.bills.length ? `<div class="group">${r.bills.map((b) => `<div class="row tap ic" onclick="openDoc(${b.id})">${badge(...(BILL[b.bill_type] || KIND.bill))}
+      <div class="body"><div class="t">${esc(b.bill_type || b.vendor)}</div><div class="s">${b.period_from && b.period_to ? esc(sdate(b.period_from)) + " – " + esc(fdate(b.period_to)) : esc(fdate(b.doc_date))}${b.consumption != null ? " · " + esc(b.consumption) + " " + esc(b.consumption_unit || "") : ""}</div>
+      ${b.due_date ? `<div class="s">оплатить до ${esc(fdate(b.due_date))}</div>` : ""}</div><div class="v strong">${money(b.total)}</div><span class="chev">❯</span></div>`).join("")}</div>`
+    : empty("bolt", "Счетов пока нет.<br>Загрузи счёт за воду, электричество или арнону — здесь будут период, расход и сумма.");
 }
 
 // ---------- warranties ----------
-function plusMonths(iso, m) { const d = new Date(iso + "T12:00"); d.setMonth(d.getMonth() + m); return d.toISOString().slice(0, 10); }
+function plusMonths(isoDate, m) { const d = new Date(isoDate + "T12:00"); d.setMonth(d.getMonth() + m); return iso(d); }
 function addWarranty(w) {
-  const box = document.createElement("div"); box.className = "modal";
-  box.innerHTML = `<div class="sheet"><b>Поставить на гарантию</b>
-    <div class="field"><label>Вещь</label><input id="w_prod" value="${esc(w.product)}"></div>
-    <div class="muted">Куплено ${esc(fdate(w.doc_date))}. Срок — как в гарантийном талоне:</div>
-    <div class="chips" id="w_m" style="margin-top:6px">${[6, 12, 24, 36].map((m) => `<button data-m="${m}" class="${m === 12 ? "on" : ""}">${m} мес.</button>`).join("")}</div>
-    <div class="field"><label>Гарантия до</label><input type="date" id="w_until" value="${plusMonths(w.doc_date, 12)}"></div>
-    <div class="row" style="margin-top:10px"><button class="btn" data-x>Отмена</button><button class="btn primary" data-ok>Добавить</button></div></div>`;
-  document.body.appendChild(box);
-  box.onclick = (e) => { if (e.target === box) box.remove(); };
+  const box = sheet("Гарантия", "Отмена", "Добавить", `
+    <div class="group" style="margin-top:6px">${field("Вещь", `<input class="val" id="w_prod" value="${esc(w.product)}">`)}${field("Куплено", `<span class="val" style="padding:11px 0">${esc(fdate(w.doc_date))}</span>`)}</div>
+    <div class="hdr">Срок по гарантийному талону</div>
+    <div class="seg" id="w_m">${[6, 12, 24, 36].map((m) => `<button data-m="${m}" class="${m === 12 ? "on" : ""}">${m} мес.</button>`).join("")}</div>
+    <div class="group">${field("Гарантия до", `<input class="val" type="date" id="w_until" value="${plusMonths(w.doc_date, 12)}">`)}</div>
+    <div class="ftr">Напомню на телефон за месяц до конца.</div>`);
   box.querySelector("#w_m").onclick = (e) => { const b = e.target.closest("button"); if (!b) return;
     box.querySelectorAll("#w_m button").forEach((x) => x.classList.toggle("on", x === b)); box.querySelector("#w_until").value = plusMonths(w.doc_date, +b.dataset.m); };
-  box.querySelector("[data-x]").onclick = () => box.remove();
-  box.querySelector("[data-ok]").onclick = async () => {
+  box.querySelector("[data-r]").onclick = async () => {
     await api("api/warranty", {method: "POST", body: JSON.stringify({doc_id: w.doc_id, item_id: w.item_id || null, product: box.querySelector("#w_prod").value, until: box.querySelector("#w_until").value})});
-    box.remove(); toast("На гарантии 🛡"); if ($("warr").classList.contains("on")) loadWarr();
+    box.remove(); toast("Гарантия добавлена"); refresh();
   };
 }
 async function loadWarr(r) {
   r = r || await api("api/warranties");
   const left = (d) => Math.round((new Date(d + "T12:00") - new Date(r.today + "T12:00")) / 864e5);
   window.WCAND = r.candidates;
-  const cand = r.candidates.length ? `<div class="card" style="border-color:var(--warn)"><b>Нашёл технику в чеках — поставить на гарантию?</b>
-    ${r.candidates.map((c, n) => `<div class="doc" style="cursor:default"><div class="ic">🔌</div><div class="b"><div class="t">${esc(c.product)}</div><div class="muted">${esc(c.vendor)} · ${esc(fdate(c.doc_date))} · ${money(c.price)}</div></div>
-      <div class="s" style="display:flex;gap:6px;align-items:center"><button class="btn primary" style="padding:4px 10px" onclick="addWarranty({...WCAND[${n}]})">🛡</button><button class="btn" style="padding:4px 10px" onclick="dismissCand(${c.item_id})" aria-label="Не надо">✕</button></div></div>`).join("")}</div>` : "";
-  $("wlist").innerHTML = cand + `<div class="card">${r.warranties.length ? r.warranties.map((w) => { const n = left(w.until);
-    return `<div class="doc" onclick="openDoc(${w.doc_id})"><div class="ic">🛡</div><div class="b"><div class="t">${esc(w.product)}</div><div class="muted">${esc(w.vendor)} · куплено ${esc(fdate(w.doc_date))}${w.price ? " · " + money(w.price) : ""}</div></div>
-      <div class="s"><span class="tag ${n < 0 ? "" : n <= 30 ? "warn" : "ok"}">${n < 0 ? "закончилась" : "ещё " + n + " дн."}</span><div class="muted">до ${esc(fdate(w.until))}</div></div></div>`; }).join("")
-    : '<div class="empty">Гарантий пока нет.</div>'}</div>`;
+  const cand = r.candidates.length ? `<div class="hdr">Нашёл технику в чеках</div><div class="group">${r.candidates.map((c, n) => `<div class="row ic">${badge("plug", "orange")}
+      <div class="body"><div class="t">${esc(c.product)}</div><div class="s">${esc(c.vendor)} · ${esc(sdate(c.doc_date))} · ${money(c.price)}</div></div>
+      <button class="link" style="font-size:15px;font-weight:600" onclick="addWarranty({...WCAND[${n}]})">Добавить</button>
+      <button class="round" style="width:28px;height:28px;font-size:14px;color:var(--sec)" onclick="dismissCand(${c.item_id})" aria-label="Не надо">${ic("x")}</button></div>`).join("")}</div>
+      <div class="ftr">Поставить на гарантию — напомню за месяц до конца. ✕ — больше не предлагать.</div>` : "";
+  const active = r.warranties.filter((w) => left(w.until) >= 0), ended = r.warranties.filter((w) => left(w.until) < 0);
+  const wrow = (w) => { const n = left(w.until);
+    return `<div class="row tap ic" onclick="openDoc(${w.doc_id})">${badge("shield", n < 0 ? "gray" : n <= 30 ? "orange" : "blue")}<div class="body"><div class="t">${esc(w.product)}</div><div class="s">${esc(w.vendor)} · ${esc(sdate(w.doc_date))}${w.price ? " · " + money(w.price) : ""}</div></div>
+      <div class="v">${n < 0 ? "закончилась" : `<span class="tag ${n <= 30 ? "orange" : "green"}">${n} дн.</span>`}<div style="font-size:13px">до ${esc(sdate(w.until))}</div></div></div>`; };
+  $("wlist").innerHTML = cand + (active.length ? `<div class="hdr">Действуют</div><div class="group">${active.map(wrow).join("")}</div>` : (r.candidates.length ? "" : empty("shield", "Гарантий пока нет.<br>Техника из чеков появится здесь сама.")))
+    + (ended.length ? `<div class="hdr">Закончились</div><div class="group">${ended.map(wrow).join("")}</div>` : "");
 }
-window.dismissCand = async (item_id) => loadWarr(await api("api/warranty", {method: "POST", body: JSON.stringify({dismiss_item: item_id})}));
+window.dismissCand = async (item_id) => { loadWarr(await api("api/warranty", {method: "POST", body: JSON.stringify({dismiss_item: item_id})})); warrBadge(); };
 
 // ---------- medical ----------
 let MF = "to_submit";
 async function loadMed() {
-  chips($("mfilter"), [["to_submit", "Подать на возврат"], ["submitted", "Подано"], ["refunded", "Вернули"], ["", "Все медицинские"]], MF, (v) => { MF = v; loadMed(); });
+  seg($("mfilter"), [["to_submit", "Подать"], ["submitted", "Подано"], ["refunded", "Вернули"], ["", "Все"]], MF, (v) => { MF = v; loadMed(); });
   const r = await api("api/docs?" + (MF ? "reimburse=" + MF : "kind=medical"));
   const sum = r.docs.reduce((s, d) => s + (d.total || 0), 0);
-  $("mlist").innerHTML = r.docs.length ? `<div class="muted" style="margin-bottom:4px">${r.docs.length} шт. на ${money(sum)}</div>` + r.docs.map((d) => docRow(d)).join("")
-    : '<div class="empty">Здесь пусто</div>';
+  $("mlist").innerHTML = r.docs.length ? `<div class="hero" style="margin-bottom:4px"><div class="lbl">${MF === "to_submit" ? "Можно вернуть из купат холим или страховки" : MF === "submitted" ? "Ждём возврата" : MF === "refunded" ? "Вернули" : "Медицинские документы"}</div><div class="num">${money(sum)}</div><div class="lbl">${r.docs.length} шт.</div></div>
+    <div class="group" style="margin-top:12px">${r.docs.map((d) => docRow(d)).join("")}</div>`
+    : empty("cross", MF === "to_submit" ? "Нечего подавать на возврат" : "Здесь пусто");
 }
 
 // ---------- settings ----------
@@ -407,18 +539,20 @@ async function loadSettings() {
   const r = await api("api/settings");
   $("s_food").checked = !!r.settings.food_forward; $("s_notify").checked = !!r.settings.notify; $("s_wdays").value = r.settings.warranty_days_before;
   if (r.share) {
-    $("shareurl").value = r.share.url;
+    $("shareurl_view").textContent = r.share.url.replace(/\/api\/webhook\/(.{6}).*/, "/api/webhook/$1…");
+    $("shareurl_view").dataset.url = r.share.url;
     $("shareinfo").innerHTML = (r.share_state && r.share_state.ok === false) ? "Не получилось создать автоматизацию приёма: " + esc(r.share_state.error)
-      : r.share.external ? "Адрес для ярлыка — работает и вне дома." : "Внешний адрес Home Assistant не задан: ярлык будет работать только дома (по Wi-Fi). Задай внешний адрес в Настройки → Система → Сеть.";
+      : r.share.external ? "Работает везде, где телефон видит Home Assistant." : "Внешний адрес Home Assistant не задан — ярлык сработает только дома.";
   }
 }
 ["s_food", "s_notify", "s_wdays"].forEach((id) => $(id).onchange = async () => {
   await api("api/settings", {method: "POST", body: JSON.stringify({food_forward: $("s_food").checked, notify: $("s_notify").checked, warranty_days_before: +$("s_wdays").value || 30})});
   toast("Сохранено");
 });
-$("sharecopy").onclick = async () => { try { await navigator.clipboard.writeText($("shareurl").value); toast("Скопировано"); } catch (e) { $("shareurl").select(); } };
+$("sharecopy").onclick = async () => { try { await navigator.clipboard.writeText($("shareurl_view").dataset.url || ""); toast("Скопировано"); } catch (e) { prompt("Скопируй адрес:", $("shareurl_view").dataset.url || ""); } };
 
-async function warrBadge() { try { const r = await api("api/warranties"); const b = document.querySelector('nav button[data-tab="warr"]'); b.innerHTML = "Гарантии" + (r.candidates.length ? ` <span class="tag warn">${r.candidates.length}</span>` : ""); } catch (e) {} }
+async function warrBadge() { try { const r = await api("api/warranties"); const b = document.querySelector('.tabbar button[data-tab="warr"]');
+  b.querySelector(".count")?.remove(); if (r.candidates.length) b.insertAdjacentHTML("beforeend", `<span class="count">${r.candidates.length}</span>`); } catch (e) {} }
 (async () => { META = await api("api/meta"); renderFilters(); loadDocs(); warrBadge(); })();
 </script>
 </body>
