@@ -125,10 +125,6 @@
         <li>По желанию: <b>«Показать уведомление»</b> «Отправил». Готовый результат придёт уведомлением от Home Assistant через 15–40 секунд.</li>
       </ol>
       <div class="muted">Работает для фото, скриншотов, PDF и ссылок из SMS. Адрес — секретный ключ: не публикуй его.</div></details></div>
-    <div class="card"><b>Почта</b>
-      <div class="muted" id="mailinfo" style="margin:6px 0"></div>
-      <button class="btn" id="mailcheck">Проверить сейчас</button>
-      <div class="muted" style="margin-top:8px">Пересылай чеки и счета на отдельный ящик — приложение заберёт вложения (PDF, фото), ссылки на электронные чеки и сами письма-квитанции. Ящик и пароль приложения задаются в Home Assistant: Настройки → Приложения → «Чеки» → Конфигурация.</div></div>
     <div class="card"><b>Данные</b><div class="muted" style="margin:6px 0">Оригиналы лежат в папке media/jarvis_checks на Home Assistant, разложены по годам и месяцам.</div>
       <a class="btn" href="api/export.csv" download>Скачать всё в CSV</a></div>
   </section>
@@ -345,16 +341,12 @@ async function loadSettings() {
     $("shareinfo").innerHTML = (r.share_state && r.share_state.ok === false) ? "Не получилось создать автоматизацию приёма: " + esc(r.share_state.error)
       : r.share.external ? "Адрес для ярлыка — работает и вне дома." : "Внешний адрес Home Assistant не задан: ярлык будет работать только дома (по Wi-Fi). Задай внешний адрес в Настройки → Система → Сеть.";
   }
-  const m = r.mail;
-  $("mailinfo").innerHTML = !r.mail_user ? "Почта не подключена." : `Ящик: ${esc(r.mail_user)} · ${m.state === "ok" ? "проверено " + esc((m.checked || "").replace("T", " ").slice(0, 16)) + (m.imported ? `, загружено ${m.imported}` : "") : m.state === "error" ? "ошибка: " + esc(m.error) : "ещё не проверялся"}`
-    + ((m.errors || []).length ? `<br>Не получилось: ${m.errors.map(esc).join("; ")}` : "");
 }
 ["s_food", "s_notify", "s_wdays"].forEach((id) => $(id).onchange = async () => {
   await api("api/settings", {method: "POST", body: JSON.stringify({food_forward: $("s_food").checked, notify: $("s_notify").checked, warranty_days_before: +$("s_wdays").value || 30})});
   toast("Сохранено");
 });
 $("sharecopy").onclick = async () => { try { await navigator.clipboard.writeText($("shareurl").value); toast("Скопировано"); } catch (e) { $("shareurl").select(); } };
-$("mailcheck").onclick = async () => { toast("Проверяю почту…"); const r = await api("api/mail/check", {method: "POST"}); toast(r.state === "ok" ? `Готово, новых: ${r.imported}` : r.state === "off" ? "Почта не подключена" : "Ошибка: " + r.error, 4000); loadSettings(); };
 
 (async () => { META = await api("api/meta"); renderFilters(); loadDocs(); })();
 </script>

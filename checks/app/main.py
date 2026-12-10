@@ -6,11 +6,7 @@ WebSocket (AI task for recognition, notifications, Jarvis voice bridge).
 
 import csv
 import datetime
-import email
-import email.header
-import email.policy
 import hashlib
-import imaplib
 import io
 import json
 import logging
@@ -43,14 +39,6 @@ READER = None
 TOKEN = None
 
 DEFAULT_SETTINGS = {"food_forward": True, "warranty_days_before": 30, "notify": True}
-
-
-def options():
-    try:
-        with open(os.path.join(DATA_DIR, "options.json"), encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
-        return {}
 
 
 def get_settings():
@@ -218,90 +206,6 @@ def forward_to_food(doc_id):
 
 
 # --------------------------------------------------------------------------
-# E-mail (IMAP): a mailbox the user forwards receipts and bills to
-# --------------------------------------------------------------------------
-
-LINK_HOSTS = re.compile(r"pairzon\.com|invoice|receipt|kabala|קבלה|bill|pdf", re.I)
-
-
-def _decode(value):
-    parts = email.header.decode_header(value or "")
-    return "".join(p.decode(c or "utf-8", "replace") if isinstance(p, bytes) else p for p, c in parts)
-
-
-def poll_mail():
-    opt = options()
-    host, user, password = opt.get("imap_host"), opt.get("imap_user"), opt.get("imap_password")
-    if not (host and user and password):
-        return {"state": "off"}
-    imported, errors = [], []
-    conn = imaplib.IMAP4_SSL(host, 993, timeout=60)
-    try:
-        conn.login(user, password)
-        conn.select(opt.get("imap_folder") or "INBOX")
-        _typ, data = conn.search(None, "UNSEEN")
-        for num in (data[0] or b"").split()[:20]:
-            _typ, msg_data = conn.fetch(num, "(RFC822)")
-            msg = email.message_from_bytes(msg_data[0][1], policy=email.policy.default)
-            subject = _decode(msg.get("Subject"))
-            ref = f"mail:{msg.get('Message-ID') or subject}"
-            try:
-                imported += import_message(msg, subject, ref)
-            except Exception as exc:  # pylint: disable=broad-except
-                log.exception("mail import")
-                errors.append(f"{subject}: {exc}")
-            conn.store(num, "+FLAGS", "\\Seen")
-    finally:
-        try:
-            conn.logout()
-        except Exception:  # pylint: disable=broad-except
-            pass
-    state = {"state": "ok", "checked": now_iso(), "imported": len(imported), "errors": errors[-5:]}
-    STORE.meta_set("mail_state", state)
-    if imported and get_settings().get("notify"):
-        notify("Из почты: " + ", ".join(f"{d['vendor']} {d['total'] or ''}" for d in imported[:5]), "Чеки")
-    return state
-
-
-def import_message(msg, subject, ref):
-    out = []
-    source = f"почта: {subject}"[:120]
-    for part in msg.iter_attachments():
-        content = part.get_content()
-        if isinstance(content, str):
-            continue
-        ctype, name = part.get_content_type(), part.get_filename() or ""
-        if ctype == "application/pdf" or ctype.startswith("image/") or name.lower().endswith(".pdf"):
-            if ctype.startswith("image/") and len(content) < 15000:
-                continue  # logos and signatures
-            res = import_file(content, ctype, name, source, ref)
-            if not res.get("duplicate"):
-                out.append(res["doc"])
-    if out:
-        return out
-    body = msg.get_body(preferencelist=("html", "plain"))
-    text = body.get_content() if body else ""
-    links = re.findall(r"https?://[^\s\"'<>]+", text)
-    for link in [l for l in links if LINK_HOSTS.search(l)][:3]:
-        try:
-            res = import_link(link, source)
-            if not res.get("duplicate"):
-                out.append(res["doc"])
-                return out
-        except Exception as exc:  # pylint: disable=broad-except
-            log.info("mail link %s: %s", link, exc)
-    from reader import PageText  # pylint: disable=import-outside-toplevel
-    page = PageText()
-    page.feed(text)
-    plain = page.text() if "<" in text else text
-    if len(re.findall(r"\d+\.\d\d", plain)) >= 1:
-        res = import_text(f"Тема письма: {subject}\nОт: {_decode(msg.get('From'))}\n\n{plain}", source, ref)
-        if not res.get("duplicate"):
-            out.append(res["doc"])
-    return out
-
-
-# --------------------------------------------------------------------------
 # Notifications and background jobs
 # --------------------------------------------------------------------------
 
@@ -340,7 +244,7 @@ def warranty_check():
 
 
 def background():
-    last_mail, last_day, share_done = 0, None, False
+    last_day, share_done = None, False
     while True:
         try:
             if HA is not None and HA.connected.is_set():
@@ -351,13 +255,6 @@ def background():
                     except Exception as exc:  # pylint: disable=broad-except
                         log.warning("share automation: %s", exc)
                         STORE.meta_set("share_state", {"ok": False, "error": str(exc), "checked": now_iso()})
-                if time.time() - last_mail > 300:
-                    last_mail = time.time()
-                    try:
-                        poll_mail()
-                    except Exception as exc:  # pylint: disable=broad-except
-                        log.warning("mail: %s", exc)
-                        STORE.meta_set("mail_state", {"state": "error", "checked": now_iso(), "error": str(exc)})
                 today = datetime.date.today()
                 if today != last_day and datetime.datetime.now().hour >= 10:
                     last_day = today
@@ -581,10 +478,9 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/warranties":
                 return self._send(200, {"warranties": STORE.warranties(), "today": datetime.date.today().isoformat()})
             if url.path == "/api/settings":
-                opt = options()
-                return self._send(200, {"settings": get_settings(), "mail": STORE.meta_get("mail_state", {"state": "off"}),
+                return self._send(200, {"settings": get_settings(),
                                         "share": share_url() if HA else None, "share_state": STORE.meta_get("share_state"),
-                                        "mail_user": opt.get("imap_user") or "", "fts": STORE.fts,
+                                        "fts": STORE.fts,
                                         "ha": bool(HA and HA.connected.is_set())})
             if url.path == "/api/export.csv":
                 buf = io.StringIO()
@@ -648,13 +544,6 @@ class Handler(BaseHTTPRequestHandler):
                 current.update({k: v for k, v in data.items() if k in DEFAULT_SETTINGS})
                 STORE.meta_set("settings", current)
                 return self._send(200, {"settings": current})
-            if url.path == "/api/mail/check":
-                try:
-                    return self._send(200, poll_mail())
-                except Exception as exc:  # pylint: disable=broad-except
-                    state = {"state": "error", "checked": now_iso(), "error": str(exc)}
-                    STORE.meta_set("mail_state", state)
-                    return self._send(200, state)
             return self._send(404, {"error": "not found"})
         except ValueError as exc:
             return self._send(400, {"error": str(exc)})
@@ -681,7 +570,7 @@ def main():
         READER = Reader(HA, ai_task_entity)
         threading.Thread(target=background, daemon=True).start()
     else:
-        log.warning("No SUPERVISOR_TOKEN: recognition, mail and Jarvis are off")
+        log.warning("No SUPERVISOR_TOKEN: recognition and Jarvis are off")
     log.info("Checks on port %d", PORT)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 

@@ -1,5 +1,5 @@
 name: "Чеки"
-version: "0.2.0"
+version: "0.2.1"
 slug: checks
 description: "Чеки, счета, гарантии и медицинские квитанции: распознавание с Claude, поиск по товарам, траты по месяцам."
 arch:
@@ -15,13 +15,5 @@ panel_title: "Чеки"
 homeassistant_api: true
 map:
   - media:rw
-options:
-  imap_host: ""
-  imap_user: ""
-  imap_password: ""
-  imap_folder: "INBOX"
-schema:
-  imap_host: str?
-  imap_user: str?
-  imap_password: password?
-  imap_folder: str?
+options: {}
+schema: {}
