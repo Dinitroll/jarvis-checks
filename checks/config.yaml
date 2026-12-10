@@ -1,0 +1,27 @@
+name: "Чеки"
+version: "0.1.0"
+slug: checks
+description: "Чеки, счета, гарантии и медицинские квитанции: распознавание с Claude, поиск по товарам, траты по месяцам."
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8098
+panel_icon: mdi:receipt-text
+panel_title: "Чеки"
+homeassistant_api: true
+map:
+  - media:rw
+options:
+  imap_host: ""
+  imap_user: ""
+  imap_password: ""
+  imap_folder: "INBOX"
+schema:
+  imap_host: str?
+  imap_user: str?
+  imap_password: password?
+  imap_folder: str?

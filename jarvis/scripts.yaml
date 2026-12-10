@@ -1,0 +1,162 @@
+# Скрипты голосового ассистента для приложения «Чеки».
+# Вставь в scripts.yaml, перезагрузи скрипты и открой их ассистенту (Голосовые помощники → Предоставить доступ).
+
+cheki_poisk:
+  alias: "Чеки: найти покупку или документ"
+  icon: "mdi:receipt-text-search"
+  mode: parallel
+  description: "Поиск по всем чекам, счетам, гарантиям и медицинским квитанциям: по товару, магазину или заметке. «Когда мы покупали утюг?», «сколько стоил сыр в Ошер Аде?», «найди чек из KSP». Запрос коротко,\
+    \ по-русски или на иврите (одно-два слова: «утюг», «KSP»). Отвечай датой, магазином и ценой; если нашлось много — назови последние 2–3."
+  fields:
+    query:
+      name: Что ищем
+      required: true
+      selector:
+        text: {}
+  sequence:
+  - variables:
+      rid: "{{ context.id }}"
+  - event: jarvis_checks_request
+    event_data:
+      action: search
+      query: "{{ query }}"
+      request_id: "{{ rid }}"
+  - wait_for_trigger:
+    - trigger: event
+      event_type: jarvis_checks_response
+      event_data:
+        request_id: "{{ rid }}"
+    timeout:
+      seconds: 25
+    continue_on_timeout: true
+  - variables:
+      result: "{{ wait.trigger.event.data.result if wait.trigger else {'error': 'приложение Чеки не ответило'} }}"
+  - stop: ok
+    response_variable: result
+cheki_traty:
+  alias: "Чеки: траты"
+  icon: "mdi:cash-multiple"
+  mode: parallel
+  description: "Сколько потратили по чекам и счетам: всего и по категориям (Продукты, Аптека и уход, Дом и техника, Одежда и обувь, Кафе и рестораны, Транспорт и топливо, Коммунальные, Связь и интернет,\
+    \ Медицина, Дети, Развлечения и подарки, Другое). period: month (этот месяц), last_month, year, или конкретно YYYY-MM / YYYY. category — если спросили про одну категорию."
+  fields:
+    period:
+      name: Период
+      selector:
+        text: {}
+    category:
+      name: Категория
+      selector:
+        text: {}
+  sequence:
+  - variables:
+      rid: "{{ context.id }}"
+  - event: jarvis_checks_request
+    event_data:
+      action: spending
+      period: "{{ period | default('month') }}"
+      category: "{{ category | default('') }}"
+      request_id: "{{ rid }}"
+  - wait_for_trigger:
+    - trigger: event
+      event_type: jarvis_checks_response
+      event_data:
+        request_id: "{{ rid }}"
+    timeout:
+      seconds: 25
+    continue_on_timeout: true
+  - variables:
+      result: "{{ wait.trigger.event.data.result if wait.trigger else {'error': 'приложение Чеки не ответило'} }}"
+  - stop: ok
+    response_variable: result
+cheki_scheta:
+  alias: "Чеки: коммунальные счета"
+  icon: "mdi:water"
+  mode: parallel
+  description: "Счета за воду, электричество, арнону, газ, интернет и связь, ваад байт: суммы, периоды, расход (м³, кВт·ч), сроки оплаты. «Сколько мы заплатили за воду в этом году?», «какой был последний\
+    \ счёт за электричество?». type — одно из: Вода, Электричество, Арнона, Газ, Интернет и связь, Ваад байт; year — YYYY."
+  fields:
+    type:
+      name: Вид счёта
+      selector:
+        text: {}
+    year:
+      name: Год
+      selector:
+        text: {}
+  sequence:
+  - variables:
+      rid: "{{ context.id }}"
+  - event: jarvis_checks_request
+    event_data:
+      action: bills
+      type: "{{ type | default('') }}"
+      year: "{{ year | default('') }}"
+      request_id: "{{ rid }}"
+  - wait_for_trigger:
+    - trigger: event
+      event_type: jarvis_checks_response
+      event_data:
+        request_id: "{{ rid }}"
+    timeout:
+      seconds: 25
+    continue_on_timeout: true
+  - variables:
+      result: "{{ wait.trigger.event.data.result if wait.trigger else {'error': 'приложение Чеки не ответило'} }}"
+  - stop: ok
+    response_variable: result
+cheki_garantii:
+  alias: "Чеки: гарантии"
+  icon: "mdi:shield-check"
+  mode: parallel
+  description: "Гарантии на технику и вещи: до какого числа действует, где куплено. «Утюг ещё на гарантии?», «у чего скоро заканчивается гарантия?». query — название вещи или пусто для всех."
+  fields:
+    query:
+      name: Вещь
+      selector:
+        text: {}
+  sequence:
+  - variables:
+      rid: "{{ context.id }}"
+  - event: jarvis_checks_request
+    event_data:
+      action: warranties
+      query: "{{ query | default('') }}"
+      request_id: "{{ rid }}"
+  - wait_for_trigger:
+    - trigger: event
+      event_type: jarvis_checks_response
+      event_data:
+        request_id: "{{ rid }}"
+    timeout:
+      seconds: 25
+    continue_on_timeout: true
+  - variables:
+      result: "{{ wait.trigger.event.data.result if wait.trigger else {'error': 'приложение Чеки не ответило'} }}"
+  - stop: ok
+    response_variable: result
+cheki_vozvrat:
+  alias: "Чеки: медицина на возврат"
+  icon: "mdi:hospital-box"
+  mode: parallel
+  description: Медицинские квитанции, которые ещё не поданы на возврат в купат холим или страховку, и их сумма. «Что надо подать на возврат?».
+  fields: {}
+  sequence:
+  - variables:
+      rid: "{{ context.id }}"
+  - event: jarvis_checks_request
+    event_data:
+      action: reimburse
+      request_id: "{{ rid }}"
+  - wait_for_trigger:
+    - trigger: event
+      event_type: jarvis_checks_response
+      event_data:
+        request_id: "{{ rid }}"
+    timeout:
+      seconds: 25
+    continue_on_timeout: true
+  - variables:
+      result: "{{ wait.trigger.event.data.result if wait.trigger else {'error': 'приложение Чеки не ответило'} }}"
+  - stop: ok
+    response_variable: result

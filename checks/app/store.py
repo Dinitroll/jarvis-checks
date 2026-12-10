@@ -1,0 +1,274 @@
+"""SQLite storage for documents: receipts, bills, warranties, medical papers.
+
+One row per document, its lines in `items`, and a full-text index over the
+shop/provider name, the product and every line (Hebrew and Russian), so a
+search for «утюг» or «מגבות» finds the receipt it came on.
+"""
+
+import datetime
+import json
+import sqlite3
+import threading
+
+KINDS = {"receipt": "Чек", "bill": "Счёт", "warranty": "Гарантия", "medical": "Медицина", "other": "Другое"}
+CATEGORIES = ["Продукты", "Аптека и уход", "Дом и техника", "Одежда и обувь", "Кафе и рестораны",
+              "Транспорт и топливо", "Коммунальные", "Связь и интернет", "Медицина", "Дети",
+              "Развлечения и подарки", "Другое"]
+BILL_TYPES = ["Вода", "Электричество", "Арнона", "Газ", "Интернет и связь", "Ваад байт", "Другое"]
+
+DOC_FIELDS = ["kind", "vendor", "vendor_he", "category", "doc_date", "total", "currency", "bill_type",
+              "period_from", "period_to", "due_date", "consumption", "consumption_unit", "product",
+              "warranty_until", "reimburse", "reimbursed", "person", "notes", "file", "file_hash",
+              "source", "source_ref", "raw", "created", "food_sent", "warranty_notified"]
+EDITABLE = {"kind", "vendor", "category", "doc_date", "total", "bill_type", "period_from", "period_to",
+            "due_date", "consumption", "consumption_unit", "product", "warranty_until", "reimburse",
+            "reimbursed", "person", "notes"}
+
+
+class Store:
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.RLock()
+        self.fts = True
+        with self.db() as conn:
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS docs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind TEXT, vendor TEXT, vendor_he TEXT, category TEXT, doc_date TEXT, total REAL,
+                    currency TEXT, bill_type TEXT, period_from TEXT, period_to TEXT, due_date TEXT,
+                    consumption REAL, consumption_unit TEXT, product TEXT, warranty_until TEXT,
+                    reimburse TEXT, reimbursed REAL, person TEXT, notes TEXT, file TEXT, file_hash TEXT,
+                    source TEXT, source_ref TEXT, raw TEXT, created TEXT, food_sent INTEGER DEFAULT 0,
+                    warranty_notified INTEGER DEFAULT 0);
+                CREATE INDEX IF NOT EXISTS docs_date ON docs(doc_date);
+                CREATE INDEX IF NOT EXISTS docs_hash ON docs(file_hash);
+                CREATE TABLE IF NOT EXISTS items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id INTEGER, name_he TEXT, name_ru TEXT,
+                    qty REAL, unit TEXT, price REAL, code TEXT);
+                CREATE INDEX IF NOT EXISTS items_doc ON items(doc_id);
+                CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+            """)
+            try:
+                conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(body, doc_id UNINDEXED, "
+                             "tokenize='unicode61 remove_diacritics 2')")
+            except sqlite3.OperationalError:
+                self.fts = False
+
+    def db(self):
+        conn = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        return _Conn(conn)
+
+    # ---------------- meta ----------------
+    def meta_get(self, key, default=None):
+        with self.db() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return json.loads(row["value"]) if row else default
+
+    def meta_set(self, key, value):
+        with self.lock, self.db() as conn:
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                         (key, json.dumps(value, ensure_ascii=False)))
+
+    # ---------------- documents ----------------
+    def add(self, doc, items):
+        doc = {k: doc.get(k) for k in DOC_FIELDS}
+        doc["created"] = doc.get("created") or datetime.datetime.now().isoformat(timespec="seconds")
+        with self.lock, self.db() as conn:
+            cols = ", ".join(DOC_FIELDS)
+            cur = conn.execute(f"INSERT INTO docs({cols}) VALUES ({', '.join('?' for _ in DOC_FIELDS)})",
+                               [doc[k] for k in DOC_FIELDS])
+            doc_id = cur.lastrowid
+            for it in items:
+                conn.execute("INSERT INTO items(doc_id, name_he, name_ru, qty, unit, price, code) VALUES (?,?,?,?,?,?,?)",
+                             (doc_id, it.get("he"), it.get("ru"), it.get("qty"), it.get("unit"), it.get("price"),
+                              it.get("code")))
+            self._index(conn, doc_id)
+        return doc_id
+
+    def update(self, doc_id, fields):
+        fields = {k: v for k, v in fields.items() if k in EDITABLE or k in ("file", "food_sent", "warranty_notified")}
+        if not fields:
+            return
+        with self.lock, self.db() as conn:
+            conn.execute(f"UPDATE docs SET {', '.join(k + '=?' for k in fields)} WHERE id=?",
+                         list(fields.values()) + [doc_id])
+            self._index(conn, doc_id)
+
+    def set_items(self, doc_id, items):
+        with self.lock, self.db() as conn:
+            conn.execute("DELETE FROM items WHERE doc_id=?", (doc_id,))
+            for it in items:
+                conn.execute("INSERT INTO items(doc_id, name_he, name_ru, qty, unit, price, code) VALUES (?,?,?,?,?,?,?)",
+                             (doc_id, it.get("he") or it.get("name_he"), it.get("ru") or it.get("name_ru"),
+                              it.get("qty"), it.get("unit"), it.get("price"), it.get("code")))
+            self._index(conn, doc_id)
+
+    def delete(self, doc_id):
+        with self.lock, self.db() as conn:
+            row = conn.execute("SELECT file FROM docs WHERE id=?", (doc_id,)).fetchone()
+            conn.execute("DELETE FROM docs WHERE id=?", (doc_id,))
+            conn.execute("DELETE FROM items WHERE doc_id=?", (doc_id,))
+            if self.fts:
+                conn.execute("DELETE FROM search WHERE doc_id=?", (doc_id,))
+        return row["file"] if row else None
+
+    def _index(self, conn, doc_id):
+        if not self.fts:
+            return
+        d = conn.execute("SELECT vendor, vendor_he, product, notes, bill_type, category, person FROM docs WHERE id=?",
+                         (doc_id,)).fetchone()
+        lines = conn.execute("SELECT name_he, name_ru FROM items WHERE doc_id=?", (doc_id,)).fetchall()
+        body = " ".join(str(x) for x in list(d or []) + [v for r in lines for v in r] if x)
+        conn.execute("DELETE FROM search WHERE doc_id=?", (doc_id,))
+        conn.execute("INSERT INTO search(body, doc_id) VALUES (?, ?)", (body, doc_id))
+
+    def get(self, doc_id):
+        with self.db() as conn:
+            row = conn.execute("SELECT * FROM docs WHERE id=?", (doc_id,)).fetchone()
+            if not row:
+                return None
+            doc = dict(row)
+            doc["items"] = [dict(r) for r in conn.execute(
+                "SELECT id, name_he, name_ru, qty, unit, price, code FROM items WHERE doc_id=? ORDER BY id", (doc_id,))]
+        doc.pop("raw", None)
+        return doc
+
+    def find_duplicate(self, file_hash=None, vendor=None, doc_date=None, total=None, exclude=None):
+        with self.db() as conn:
+            if file_hash:
+                row = conn.execute("SELECT id FROM docs WHERE file_hash=?", (file_hash,)).fetchone()
+                if row:
+                    return row["id"]
+            if vendor and doc_date and total:
+                row = conn.execute("SELECT id FROM docs WHERE vendor=? AND doc_date=? AND abs(total-?)<0.01 AND id!=?",
+                                   (vendor, doc_date, total, exclude or -1)).fetchone()
+                if row:
+                    return row["id"]
+        return None
+
+    def list(self, q=None, kind=None, category=None, month=None, year=None, reimburse=None, limit=300):
+        where, args = [], []
+        matches = {}
+        if q:
+            ids = self.search_ids(q)
+            if not ids:
+                return [], {}
+            where.append(f"id IN ({','.join('?' for _ in ids)})")
+            args += ids
+            matches = self.matching_items(q, ids)
+        if kind:
+            where.append("kind=?")
+            args.append(kind)
+        if category:
+            where.append("category=?")
+            args.append(category)
+        if month:
+            where.append("substr(doc_date,1,7)=?")
+            args.append(month)
+        if year:
+            where.append("substr(doc_date,1,4)=?")
+            args.append(str(year))
+        if reimburse:
+            where.append("reimburse=?")
+            args.append(reimburse)
+        sql = ("SELECT d.*, (SELECT count(*) FROM items i WHERE i.doc_id=d.id) AS n_items FROM docs d"
+               + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY doc_date DESC, id DESC LIMIT ?")
+        with self.db() as conn:
+            rows = [dict(r) for r in conn.execute(sql, args + [limit])]
+        for r in rows:
+            r.pop("raw", None)
+        return rows, matches
+
+    def search_ids(self, q):
+        words = [w for w in q.replace('"', " ").split() if w]
+        if not words:
+            return []
+        with self.db() as conn:
+            if self.fts:
+                expr = " AND ".join(f'"{w}"*' for w in words)
+                try:
+                    return [r["doc_id"] for r in conn.execute("SELECT doc_id FROM search WHERE search MATCH ?", (expr,))]
+                except sqlite3.OperationalError:
+                    pass
+            like = " AND ".join("(d.vendor LIKE ? OR d.product LIKE ? OR d.notes LIKE ? OR EXISTS (SELECT 1 FROM items i "
+                                "WHERE i.doc_id=d.id AND (i.name_he LIKE ? OR i.name_ru LIKE ?)))" for _ in words)
+            args = [a for w in words for a in [f"%{w}%"] * 5]
+            return [r["id"] for r in conn.execute(f"SELECT id FROM docs d WHERE {like}", args)]
+
+    def matching_items(self, q, ids):
+        words = [w.lower() for w in q.split() if w]
+        out = {}
+        with self.db() as conn:
+            rows = conn.execute(f"SELECT doc_id, name_he, name_ru, qty, price FROM items WHERE doc_id IN "
+                                f"({','.join('?' for _ in ids)})", ids).fetchall()
+        for r in rows:
+            text = f"{r['name_he'] or ''} {r['name_ru'] or ''}".lower()
+            if any(w in text for w in words):
+                out.setdefault(r["doc_id"], []).append(dict(r))
+        return out
+
+    # ---------------- summaries ----------------
+    def spending(self, start, end):
+        """Totals by category and by kind for doc_date in [start, end)."""
+        with self.db() as conn:
+            cats = [dict(r) for r in conn.execute(
+                "SELECT coalesce(category,'Другое') AS category, round(sum(total),2) AS total, count(*) AS n FROM docs "
+                "WHERE doc_date>=? AND doc_date<? AND kind!='warranty' AND total IS NOT NULL "
+                "GROUP BY 1 ORDER BY 2 DESC", (start, end))]
+        return cats
+
+    def months(self, n=12):
+        today = datetime.date.today().replace(day=1)
+        firsts = []
+        y, m = today.year, today.month
+        for _ in range(n):
+            firsts.append(f"{y:04d}-{m:02d}")
+            m -= 1
+            if m == 0:
+                y, m = y - 1, 12
+        with self.db() as conn:
+            rows = {r["m"]: r["t"] for r in conn.execute(
+                "SELECT substr(doc_date,1,7) AS m, round(sum(total),2) AS t FROM docs WHERE kind!='warranty' "
+                "AND total IS NOT NULL GROUP BY 1")}
+        return [{"month": f, "total": rows.get(f, 0)} for f in reversed(firsts)]
+
+    def bills(self, year=None, bill_type=None):
+        where, args = ["kind='bill'"], []
+        if year:
+            where.append("substr(coalesce(period_to, doc_date),1,4)=?")
+            args.append(str(year))
+        if bill_type:
+            where.append("bill_type=?")
+            args.append(bill_type)
+        with self.db() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, bill_type, vendor, doc_date, period_from, period_to, due_date, total, consumption, "
+                f"consumption_unit FROM docs WHERE {' AND '.join(where)} ORDER BY coalesce(period_to, doc_date) DESC", args)]
+
+    def warranties(self):
+        with self.db() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, vendor, product, doc_date, warranty_until, total, warranty_notified FROM docs "
+                "WHERE warranty_until IS NOT NULL AND warranty_until!='' ORDER BY warranty_until")]
+
+    def all_for_export(self):
+        with self.db() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, kind, doc_date, vendor, category, total, bill_type, period_from, period_to, consumption, "
+                "consumption_unit, product, warranty_until, reimburse, person, notes, source FROM docs ORDER BY doc_date")]
+
+
+class _Conn:
+    """sqlite3 connection as a context manager that commits and closes."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def __enter__(self):
+        return self.conn
+
+    def __exit__(self, exc_type, *_):
+        if exc_type is None:
+            self.conn.commit()
+        self.conn.close()

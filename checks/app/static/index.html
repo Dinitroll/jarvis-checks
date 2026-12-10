@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Чеки</title>
+<style>
+  :root {
+    --bg: #f4f4f2; --card: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
+    --accent: #1d5f8a; --accent-bg: #e3eef6; --warn: #9a5b00; --chip: #f0efea; --danger: #a33; --ok: #1d7a5a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111; --card: #1c1c1c; --text: #ececec; --muted: #9a9a95; --line: #2d2d2d;
+      --accent: #7cb8e0; --accent-bg: #13293a; --warn: #efb45a; --chip: #262626; --danger: #f09595; --ok: #5dcaa5; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 12px 14px 0; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
+  nav { display: flex; gap: 4px; overflow-x: auto; }
+  nav button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 15px; padding: 8px 12px; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+  nav button.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+  main { padding: 14px; max-width: 680px; margin: 0 auto; }
+  section { display: none; } section.on { display: block; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  input, select, textarea { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; width: 100%; }
+  .btn { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 10px; padding: 9px 14px; cursor: pointer; display: inline-block; text-align: center; }
+  .primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > * { flex: 1; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 10px; padding-bottom: 2px; }
+  .chips button { border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 16px; cursor: pointer; white-space: nowrap; }
+  .chips button.on { background: var(--text); color: var(--bg); }
+  .doc { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); cursor: pointer; }
+  .doc:first-child { border-top: 0; }
+  .doc .ic { flex: none; width: 36px; height: 36px; border-radius: 10px; background: var(--chip); text-align: center; line-height: 36px; font-size: 18px; }
+  .doc .b { flex: 1; min-width: 0; }
+  .doc .t { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .doc .s { text-align: right; font-weight: 600; white-space: nowrap; }
+  .hit { font-size: 13px; color: var(--accent); }
+  .mhead { font-size: 13px; color: var(--muted); margin: 14px 2px 4px; display: flex; justify-content: space-between; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 8px; background: var(--chip); margin-right: 4px; }
+  .tag.warn { color: var(--warn); } .tag.ok { color: var(--ok); }
+  .empty { text-align: center; color: var(--muted); padding: 24px 8px; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 14px; }
+  .bar .n { width: 42%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar .v { flex: 1; height: 10px; background: var(--chip); border-radius: 5px; overflow: hidden; }
+  .bar .v div { height: 100%; background: var(--accent); }
+  .bar .a { width: 74px; text-align: right; font-weight: 500; }
+  .cols { display: flex; align-items: flex-end; gap: 4px; height: 110px; margin-top: 8px; }
+  .cols div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; font-size: 10px; color: var(--muted); cursor: pointer; }
+  .cols span.c { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 2px; opacity: .55; }
+  .cols div.on span.c { opacity: 1; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { padding: 6px 4px; border-top: 1px solid var(--line); text-align: left; }
+  th { font-weight: 500; color: var(--muted); font-size: 12px; border-top: 0; }
+  td.r, th.r { text-align: right; }
+  .field { margin: 8px 0; } .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  .item { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .item:first-child { border-top: 0; }
+  .item .he { direction: rtl; color: var(--muted); font-size: 12px; }
+  .modal { position: fixed; inset: 0; background: #0008; z-index: 10; display: flex; align-items: flex-end; justify-content: center; }
+  .sheet { background: var(--bg); width: 100%; max-width: 680px; max-height: 92vh; overflow: auto; border-radius: 16px 16px 0 0; padding: 14px; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--accent); color: #fff; padding: 10px 18px; border-radius: 12px; font-size: 15px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; max-width: 90%; }
+  .toast.show { opacity: 1; }
+  .set { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .set:first-child { border-top: 0; } .set input[type=checkbox] { width: 22px; height: 22px; flex: none; }
+  .set input[type=number] { width: 90px; flex: none; }
+  .prog { padding: 8px 0; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Чеки <span class="row" style="flex:none;gap:6px">
+    <label class="btn primary" style="padding:6px 12px">＋ Файл<input type="file" id="file" accept="image/*,application/pdf" multiple style="display:none"></label>
+    <button class="btn" id="linkbtn" style="padding:6px 12px" aria-label="Чек по ссылке">🔗</button></span></h1>
+  <nav>
+    <button data-tab="docs" class="on">Документы</button>
+    <button data-tab="spend">Траты</button>
+    <button data-tab="bills">Счета</button>
+    <button data-tab="warr">Гарантии</button>
+    <button data-tab="med">Медицина</button>
+    <button data-tab="settings">Настройки</button>
+  </nav>
+</header>
+<main>
+  <div id="progress"></div>
+  <section id="docs" class="on">
+    <input id="q" type="search" placeholder="Поиск: магазин, товар (утюг, מגבות), заметка…" style="margin-bottom:10px">
+    <div class="chips" id="kinds"></div>
+    <div class="chips" id="cats"></div>
+    <div id="list"></div>
+  </section>
+  <section id="spend">
+    <div class="card"><div class="row" style="justify-content:space-between"><b id="sp_title">Траты</b><select id="sp_period" style="flex:none;width:auto"></select></div>
+      <div class="cols" id="sp_months"></div></div>
+    <div class="card" id="sp_cats"></div>
+  </section>
+  <section id="bills">
+    <div class="chips" id="btypes"></div>
+    <div class="card" id="blist"></div>
+  </section>
+  <section id="warr"><div class="card" id="wlist"></div></section>
+  <section id="med">
+    <div class="chips" id="mfilter"></div>
+    <div class="card" id="mlist"></div>
+  </section>
+  <section id="settings">
+    <div class="card">
+      <div class="set"><label for="s_food">Продуктовые чеки передавать в «Еду» (склад, список покупок, траты недели)</label><input type="checkbox" id="s_food"></div>
+      <div class="set"><label for="s_notify">Уведомления на телефон</label><input type="checkbox" id="s_notify"></div>
+      <div class="set"><label for="s_wdays">Напомнить о конце гарантии за, дней</label><input type="number" id="s_wdays" min="1" max="365"></div>
+    </div>
+    <div class="card"><b>Почта</b>
+      <div class="muted" id="mailinfo" style="margin:6px 0"></div>
+      <button class="btn" id="mailcheck">Проверить сейчас</button>
+      <div class="muted" style="margin-top:8px">Пересылай чеки и счета на отдельный ящик — приложение заберёт вложения (PDF, фото), ссылки на электронные чеки и сами письма-квитанции. Ящик и пароль приложения задаются в Home Assistant: Настройки → Приложения → «Чеки» → Конфигурация.</div></div>
+    <div class="card"><b>Данные</b><div class="muted" style="margin:6px 0">Оригиналы лежат в папке media/jarvis_checks на Home Assistant, разложены по годам и месяцам.</div>
+      <a class="btn" href="api/export.csv" download>Скачать всё в CSV</a></div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const money = (v) => v == null ? "" : Number(v).toLocaleString("ru-RU", {minimumFractionDigits: 0, maximumFractionDigits: 2}) + " ₪";
+const MONTHS = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
+const mname = (ym) => { const [y, m] = ym.split("-"); return MONTHS[+m - 1] + " " + y; };
+const fdate = (d) => d ? new Date(d + "T12:00").toLocaleDateString("ru-RU", {day: "numeric", month: "short", year: "numeric"}) : "";
+const ICON = {receipt: "🧾", bill: "💡", warranty: "🛡", medical: "⚕️", other: "📄"};
+const BILL_ICON = {"Вода": "💧", "Электричество": "⚡", "Арнона": "🏠", "Газ": "🔥", "Интернет и связь": "📶", "Ваад байт": "🏢"};
+let META = {kinds: {}, categories: [], bill_types: []};
+const F = {q: "", kind: "", category: ""};
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {headers: {"Content-Type": "application/json"}, ...opts});
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || res.status);
+  return j;
+}
+function toast(t, ms = 2600) { const e = $("toast"); e.textContent = t; e.classList.add("show"); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove("show"), ms); }
+
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => goTab(b.dataset.tab));
+function goTab(t) {
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+  document.querySelectorAll("main section").forEach((s) => s.classList.toggle("on", s.id === t));
+  ({docs: loadDocs, spend: loadSpend, bills: loadBills, warr: loadWarr, med: loadMed, settings: loadSettings})[t]();
+}
+
+// ---------- documents ----------
+function chips(el, items, cur, set) {
+  el.innerHTML = items.map(([v, label]) => `<button data-v="${esc(v)}" class="${v === cur ? "on" : ""}">${esc(label)}</button>`).join("");
+  el.onclick = (e) => { const b = e.target.closest("button"); if (b) set(b.dataset.v); };
+}
+function renderFilters() {
+  chips($("kinds"), [["", "Все"], ...Object.entries(META.kinds)], F.kind, (v) => { F.kind = v; renderFilters(); loadDocs(); });
+  chips($("cats"), [["", "Все категории"], ...META.categories.map((c) => [c, c])], F.category, (v) => { F.category = v; renderFilters(); loadDocs(); });
+}
+let qTimer;
+$("q").oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(() => { F.q = $("q").value.trim(); loadDocs(); }, 300); };
+function docRow(d, hits) {
+  const sub = d.kind === "bill" ? [d.bill_type, d.period_from && d.period_to ? `${fdate(d.period_from)} – ${fdate(d.period_to)}` : "", d.consumption ? `${d.consumption} ${d.consumption_unit || ""}` : ""]
+    : d.kind === "warranty" || d.warranty_until ? [d.product, d.warranty_until ? "гарантия до " + fdate(d.warranty_until) : ""]
+    : [d.category, d.n_items ? d.n_items + " поз." : ""];
+  return `<div class="doc" onclick="openDoc(${d.id})"><div class="ic">${d.kind === "bill" ? (BILL_ICON[d.bill_type] || ICON.bill) : ICON[d.kind] || "📄"}</div>
+    <div class="b"><div class="t">${esc(d.vendor || "?")}</div><div class="muted">${esc(fdate(d.doc_date))} · ${sub.filter(Boolean).map(esc).join(" · ")}</div>
+    ${(hits || []).slice(0, 3).map((i) => `<div class="hit">↳ ${esc(i.name_ru || i.name_he)}${i.price != null ? " — " + money(i.price) : ""}</div>`).join("")}</div>
+    <div class="s">${money(d.total)}${d.reimburse === "to_submit" ? '<div><span class="tag warn">на возврат</span></div>' : ""}</div></div>`;
+}
+async function loadDocs() {
+  const p = new URLSearchParams(Object.entries(F).filter(([, v]) => v));
+  try {
+    const r = await api("api/docs?" + p);
+    if (!r.docs.length) { $("list").innerHTML = `<div class="card empty">${F.q || F.kind || F.category ? "Ничего не нашлось" : "Пока пусто. Нажми «＋ Файл» — фото, скриншот или PDF, или 🔗 для ссылки на электронный чек."}</div>`; return; }
+    const groups = {};
+    r.docs.forEach((d) => (groups[(d.doc_date || "????-??").slice(0, 7)] = groups[(d.doc_date || "????-??").slice(0, 7)] || []).push(d));
+    $("list").innerHTML = Object.entries(groups).map(([m, ds]) => `<div class="mhead"><span>${m.includes("?") ? "Без даты" : mname(m)}</span><span>${money(ds.reduce((s, d) => s + (d.kind === "warranty" ? 0 : d.total || 0), 0))}</span></div>
+      <div class="card">${ds.map((d) => docRow(d, r.matches[d.id])).join("")}</div>`).join("");
+  } catch (e) { $("list").innerHTML = `<div class="card empty">Ошибка: ${esc(e.message)}</div>`; }
+}
+
+// ---------- one document ----------
+window.openDoc = async (id) => {
+  const d = await api("api/doc?id=" + id);
+  const opt = (list, cur) => list.map((v) => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
+  const kindOpt = Object.entries(META.kinds).map(([k, v]) => `<option value="${k}" ${k === d.kind ? "selected" : ""}>${v}</option>`).join("");
+  const box = document.createElement("div"); box.className = "modal";
+  box.innerHTML = `<div class="sheet">
+    <div class="row" style="justify-content:space-between;margin-bottom:6px"><b style="flex:1">${esc(d.vendor)}</b><button class="btn" style="flex:none" data-x>✕</button></div>
+    ${d.vendor_he ? `<div class="muted" dir="rtl" style="text-align:right">${esc(d.vendor_he)}</div>` : ""}
+    <div class="card">
+      <div class="row"><div class="field"><label>Тип</label><select data-f="kind">${kindOpt}</select></div><div class="field"><label>Дата</label><input type="date" data-f="doc_date" value="${esc(d.doc_date)}"></div></div>
+      <div class="field"><label>Магазин / организация</label><input data-f="vendor" value="${esc(d.vendor)}"></div>
+      <div class="row"><div class="field"><label>Категория</label><select data-f="category">${opt(META.categories, d.category)}</select></div><div class="field"><label>Сумма, ₪</label><input data-f="total" inputmode="decimal" value="${d.total ?? ""}"></div></div>
+      ${d.kind === "bill" ? `<div class="row"><div class="field"><label>Счёт за</label><select data-f="bill_type">${opt(META.bill_types, d.bill_type)}</select></div><div class="field"><label>Оплатить до</label><input type="date" data-f="due_date" value="${esc(d.due_date || "")}"></div></div>
+        <div class="row"><div class="field"><label>Период с</label><input type="date" data-f="period_from" value="${esc(d.period_from || "")}"></div><div class="field"><label>по</label><input type="date" data-f="period_to" value="${esc(d.period_to || "")}"></div></div>
+        <div class="row"><div class="field"><label>Расход</label><input data-f="consumption" inputmode="decimal" value="${d.consumption ?? ""}"></div><div class="field"><label>Единица</label><input data-f="consumption_unit" value="${esc(d.consumption_unit || "")}"></div></div>` : ""}
+      <div class="row"><div class="field"><label>Вещь на гарантии</label><input data-f="product" value="${esc(d.product || "")}"></div><div class="field"><label>Гарантия до</label><input type="date" data-f="warranty_until" value="${esc(d.warranty_until || "")}"></div></div>
+      ${d.kind === "medical" || d.reimburse ? `<div class="row"><div class="field"><label>Возврат</label><select data-f="reimburse">${[["", "не нужен"], ["to_submit", "подать"], ["submitted", "подано"], ["refunded", "вернули"]].map(([v, l]) => `<option value="${v}" ${v === (d.reimburse || "") ? "selected" : ""}>${l}</option>`).join("")}</select></div><div class="field"><label>Вернули, ₪</label><input data-f="reimbursed" inputmode="decimal" value="${d.reimbursed ?? ""}"></div></div>
+        <div class="field"><label>На кого</label><input data-f="person" value="${esc(d.person || "")}"></div>` : ""}
+      <div class="field"><label>Заметка</label><input data-f="notes" value="${esc(d.notes || "")}"></div>
+      <div class="row" style="margin-top:8px"><button class="btn primary" data-save>Сохранить</button><a class="btn" href="api/file?id=${d.id}" target="_blank">Оригинал</a></div>
+    </div>
+    ${d.items.length ? `<div class="card"><b>Позиции · ${d.items.length}</b>${d.items.map((i) => `<div class="item"><div><div>${esc(i.name_ru || i.name_he)}</div>${i.name_ru ? `<div class="he">${esc(i.name_he)}</div>` : ""}</div><div style="white-space:nowrap">${i.qty && i.qty != 1 ? esc(i.qty) + (i.unit === "кг" ? " кг · " : " × ") : ""}${money(i.price)}</div></div>`).join("")}</div>` : ""}
+    <div class="muted" style="margin:4px 2px 10px">Источник: ${esc(d.source || "")} · добавлено ${esc((d.created || "").replace("T", " "))}${d.food_sent ? " · передано в «Еду»" : ""}</div>
+    <div class="row">${d.category === "Продукты" && !d.food_sent ? `<button class="btn" data-food>В «Еду»</button>` : ""}<button class="btn" data-del style="color:var(--danger)">Удалить</button></div>
+  </div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  box.onclick = (e) => { if (e.target === box) close(); };
+  box.querySelector("[data-x]").onclick = close;
+  box.querySelector("[data-save]").onclick = async () => {
+    const body = {id};
+    box.querySelectorAll("[data-f]").forEach((el) => body[el.dataset.f] = el.value === "" ? null : el.value);
+    await api("api/doc", {method: "POST", body: JSON.stringify(body)});
+    close(); toast("Сохранено"); refresh();
+  };
+  box.querySelector("[data-del]").onclick = async () => {
+    if (!confirm("Удалить документ и его файл? Это не отменить.")) return;
+    await api("api/doc/delete", {method: "POST", body: JSON.stringify({id})}); close(); toast("Удалено"); refresh();
+  };
+  const fb = box.querySelector("[data-food]");
+  if (fb) fb.onclick = async () => { await api("api/doc/food", {method: "POST", body: JSON.stringify({id})}); close(); toast("Отправлено в «Еду»"); };
+};
+function refresh() { const t = document.querySelector("nav button.on").dataset.tab; goTab(t); }
+
+// ---------- adding ----------
+function shrink(file) {
+  return new Promise((ok) => {
+    if (file.type === "application/pdf") return ok(file);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 2200 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = img.width * k; c.height = img.height * k;
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob((b) => ok(b || file), "image/jpeg", 0.85);
+    };
+    img.onerror = () => ok(file);
+    img.src = URL.createObjectURL(file);
+  });
+}
+function addedText(r) {
+  if (r.duplicate) return `Уже есть: ${r.doc.vendor} ${money(r.doc.total)}`;
+  const d = r.doc;
+  return `${ICON[d.kind] || ""} ${d.vendor} · ${money(d.total)}${r.food === "sent" ? " · ушло в «Еду»" : ""}${r.possible_duplicate ? " · похоже на повтор" : ""}`;
+}
+$("file").onchange = async (e) => {
+  const files = [...e.target.files]; e.target.value = ""; if (!files.length) return;
+  const prog = $("progress");
+  const lines = files.map((f) => ({name: f.name, text: "жду…"}));
+  const draw = () => prog.innerHTML = `<div class="card">${lines.map((l) => `<div class="prog">${esc(l.name)}: ${esc(l.text)}</div>`).join("")}</div>`;
+  draw();
+  for (const [n, f] of files.entries()) {
+    lines[n].text = "читаю (15–40 с)…"; draw();
+    try {
+      const body = await shrink(f);
+      const res = await fetch("api/upload", {method: "POST", headers: {"Content-Type": f.type === "application/pdf" ? "application/pdf" : "image/jpeg", "X-Filename": encodeURIComponent(f.name)}, body});
+      const j = await res.json(); if (!res.ok) throw new Error(j.error || res.status);
+      lines[n].text = "✓ " + addedText(j);
+    } catch (err) { lines[n].text = "✗ " + err.message; }
+    draw();
+  }
+  setTimeout(() => prog.innerHTML = "", 8000);
+  refresh();
+};
+$("linkbtn").onclick = async () => {
+  let url = "";
+  try { url = (await navigator.clipboard.readText()) || ""; } catch (e) {}
+  if (!/^https?:\/\//.test(url.trim())) url = prompt("Вставь ссылку на чек (из SMS или письма):", "") || "";
+  if (!url.trim()) return;
+  $("progress").innerHTML = '<div class="card prog">🔗 Открываю чек по ссылке… 15–40 секунд</div>';
+  try { const r = await api("api/link", {method: "POST", body: JSON.stringify({url})}); $("progress").innerHTML = `<div class="card prog">✓ ${esc(addedText(r))}</div>`; }
+  catch (err) { $("progress").innerHTML = `<div class="card prog">✗ ${esc(err.message)}</div>`; }
+  setTimeout(() => $("progress").innerHTML = "", 8000);
+  refresh();
+};
+
+// ---------- spending ----------
+async function loadSpend() {
+  const sel = $("sp_period");
+  if (!sel.options.length) {
+    const now = new Date(); const opts = [];
+    for (let i = 0; i < 12; i++) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); const v = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; opts.push(`<option value="${v}">${mname(v)}</option>`); }
+    opts.push(`<option value="${now.getFullYear()}">весь ${now.getFullYear()}</option>`, `<option value="${now.getFullYear() - 1}">весь ${now.getFullYear() - 1}</option>`);
+    sel.innerHTML = opts.join(""); sel.onchange = loadSpend;
+  }
+  const r = await api("api/stats?period=" + sel.value);
+  $("sp_title").textContent = "Траты: " + money(r.total);
+  const max = Math.max(1, ...r.months.map((m) => m.total));
+  $("sp_months").innerHTML = r.months.map((m) => `<div class="${m.month === sel.value ? "on" : ""}" title="${mname(m.month)}: ${money(m.total)}" onclick="$('sp_period').value='${m.month}';loadSpend()"><span class="c" style="height:${Math.round(m.total / max * 90)}px"></span>${MONTHS[+m.month.slice(5) - 1].slice(0, 3)}</div>`).join("");
+  const cmax = Math.max(1, ...r.categories.map((c) => c.total));
+  $("sp_cats").innerHTML = r.categories.length ? r.categories.map((c) => `<div class="bar" style="cursor:pointer" onclick="F.category='${esc(c.category)}';F.kind='';$('q').value='';F.q='';renderFilters();goTab('docs')"><span class="n">${esc(c.category)} <span class="muted">· ${c.n}</span></span><span class="v"><div style="width:${Math.round(c.total / cmax * 100)}%"></div></span><span class="a">${money(c.total)}</span></div>`).join("")
+    : '<div class="empty">За этот период документов нет</div>';
+}
+
+// ---------- bills ----------
+let BTYPE = "";
+async function loadBills() {
+  chips($("btypes"), [["", "Все"], ...META.bill_types.map((t) => [t, (BILL_ICON[t] || "") + " " + t])], BTYPE, (v) => { BTYPE = v; loadBills(); });
+  const r = await api("api/bills" + (BTYPE ? "?type=" + encodeURIComponent(BTYPE) : ""));
+  $("blist").innerHTML = r.bills.length ? `<table><tr><th>Период</th><th>Что</th><th class="r">Расход</th><th class="r">Сумма</th></tr>${r.bills.map((b) => `<tr onclick="openDoc(${b.id})" style="cursor:pointer"><td>${b.period_from && b.period_to ? esc(fdate(b.period_from)) + " – " + esc(fdate(b.period_to)) : esc(fdate(b.doc_date))}${b.due_date ? `<div class="muted">оплатить до ${esc(fdate(b.due_date))}</div>` : ""}</td><td>${BILL_ICON[b.bill_type] || ""} ${esc(b.bill_type || b.vendor)}</td><td class="r">${b.consumption != null ? esc(b.consumption) + " " + esc(b.consumption_unit || "") : ""}</td><td class="r">${money(b.total)}</td></tr>`).join("")}</table>`
+    : '<div class="empty">Счетов пока нет. Загрузи счёт за воду, электричество или арнону — он появится здесь с периодом и расходом.</div>';
+}
+
+// ---------- warranties ----------
+async function loadWarr() {
+  const r = await api("api/warranties");
+  const left = (d) => Math.round((new Date(d + "T12:00") - new Date(r.today + "T12:00")) / 864e5);
+  $("wlist").innerHTML = r.warranties.length ? r.warranties.map((w) => { const n = left(w.warranty_until);
+    return `<div class="doc" onclick="openDoc(${w.id})"><div class="ic">🛡</div><div class="b"><div class="t">${esc(w.product || w.vendor)}</div><div class="muted">${esc(w.vendor)} · куплено ${esc(fdate(w.doc_date))}</div></div>
+      <div class="s"><span class="tag ${n < 0 ? "" : n <= 30 ? "warn" : "ok"}">${n < 0 ? "закончилась" : "ещё " + n + " дн."}</span><div class="muted">до ${esc(fdate(w.warranty_until))}</div></div></div>`; }).join("")
+    : '<div class="empty">Гарантий пока нет. Если на чеке техники указан срок гарантии, он появится здесь; можно и вписать вручную в документе.</div>';
+}
+
+// ---------- medical ----------
+let MF = "to_submit";
+async function loadMed() {
+  chips($("mfilter"), [["to_submit", "Подать на возврат"], ["submitted", "Подано"], ["refunded", "Вернули"], ["", "Все медицинские"]], MF, (v) => { MF = v; loadMed(); });
+  const r = await api("api/docs?" + (MF ? "reimburse=" + MF : "kind=medical"));
+  const sum = r.docs.reduce((s, d) => s + (d.total || 0), 0);
+  $("mlist").innerHTML = r.docs.length ? `<div class="muted" style="margin-bottom:4px">${r.docs.length} шт. на ${money(sum)}</div>` + r.docs.map((d) => docRow(d)).join("")
+    : '<div class="empty">Здесь пусто</div>';
+}
+
+// ---------- settings ----------
+async function loadSettings() {
+  const r = await api("api/settings");
+  $("s_food").checked = !!r.settings.food_forward; $("s_notify").checked = !!r.settings.notify; $("s_wdays").value = r.settings.warranty_days_before;
+  const m = r.mail;
+  $("mailinfo").innerHTML = !r.mail_user ? "Почта не подключена." : `Ящик: ${esc(r.mail_user)} · ${m.state === "ok" ? "проверено " + esc((m.checked || "").replace("T", " ").slice(0, 16)) + (m.imported ? `, загружено ${m.imported}` : "") : m.state === "error" ? "ошибка: " + esc(m.error) : "ещё не проверялся"}`
+    + ((m.errors || []).length ? `<br>Не получилось: ${m.errors.map(esc).join("; ")}` : "");
+}
+["s_food", "s_notify", "s_wdays"].forEach((id) => $(id).onchange = async () => {
+  await api("api/settings", {method: "POST", body: JSON.stringify({food_forward: $("s_food").checked, notify: $("s_notify").checked, warranty_days_before: +$("s_wdays").value || 30})});
+  toast("Сохранено");
+});
+$("mailcheck").onclick = async () => { toast("Проверяю почту…"); const r = await api("api/mail/check", {method: "POST"}); toast(r.state === "ok" ? `Готово, новых: ${r.imported}` : r.state === "off" ? "Почта не подключена" : "Ошибка: " + r.error, 4000); loadSettings(); };
+
+(async () => { META = await api("api/meta"); renderFilters(); loadDocs(); })();
+</script>
+</body>
+</html>
