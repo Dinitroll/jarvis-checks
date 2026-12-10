@@ -460,6 +460,31 @@ def on_jarvis_event(data):
 # HTTP
 # --------------------------------------------------------------------------
 
+def receipt_html(d, doc):
+    """An electronic receipt (Pairzon data) drawn as a paper-like receipt, in Hebrew, as the store issued it."""
+    import html as _h  # pylint: disable=import-outside-toplevel
+    e = lambda v: _h.escape(str(v if v is not None else ""))  # noqa: E731
+    store = d.get("store") or {}
+    rows = []
+    for it in d.get("items") or []:
+        w = it.get("weight")
+        qty = f"{w / 1000:.3f} ק\"ג" if w else (it.get("quantity") or "")
+        extra = "".join(f"<div class=s>{e(a.get('key'))} {e(a.get('value'))}</div>" for a in it.get("additionalInfo") or [])
+        rows.append(f"<tr><td>{e(it.get('name'))}<div class=s>{e(it.get('code'))}</div>{extra}</td><td>{e(qty)}</td>"
+                    f"<td>{e(it.get('total') or it.get('price'))}</td></tr>")
+    pays = "".join(f"<tr><td>{e(p.get('name'))}</td><td></td><td>{e(p.get('amount'))}</td></tr>" for p in d.get("payments") or [])
+    link = (f"<p><a href='{e(doc.get('source_ref'))}' target=_blank>Открыть у магазина</a></p>"
+            if str(doc.get("source_ref") or "").startswith("http") else "")
+    return f"""<!DOCTYPE html><html lang=he dir=rtl><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>{e((store.get('business') or {}).get('name'))}</title>
+<style>body{{font:14px/1.4 -apple-system,Segoe UI,sans-serif;max-width:480px;margin:0 auto;padding:16px;background:#fff;color:#111}}
+h1{{font-size:20px;text-align:center;margin:4px}}.c{{text-align:center;color:#555}}table{{width:100%;border-collapse:collapse}}
+td{{padding:5px 2px;border-bottom:1px dotted #ccc;vertical-align:top}}td:nth-child(2),td:nth-child(3){{white-space:nowrap;text-align:left}}
+.s{{font-size:11px;color:#777}}.t{{font-size:22px;font-weight:700;text-align:center;margin:12px}}</style>
+<h1>{e((store.get('business') or {}).get('name'))}</h1><div class=c>{e(store.get('name'))} · {e(doc.get('doc_date'))}</div>
+<div class=t>₪ {e(d.get('total'))}</div><table>{''.join(rows)}</table><table style="margin-top:10px">{pays}</table>{link}</html>"""
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "JarvisChecks/0.1"
 
@@ -506,7 +531,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(404, {"error": "нет файла"})
                 path = os.path.join(MEDIA_ROOT, doc["file"])
                 with open(path, "rb") as fh:
-                    return self._send(200, fh.read(), MIME.get(path.rsplit(".", 1)[-1], "application/octet-stream"))
+                    content = fh.read()
+                if path.endswith(".json"):
+                    return self._send(200, receipt_html(json.loads(content), doc).encode(), "text/html; charset=utf-8")
+                return self._send(200, content, MIME.get(path.rsplit(".", 1)[-1], "application/octet-stream"))
             if url.path == "/api/stats":
                 return self._send(200, stats(qs.get("period"), qs.get("from"), qs.get("to"), items=True))
             if url.path == "/api/bills":
