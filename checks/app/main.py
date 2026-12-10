@@ -161,7 +161,6 @@ def save_parsed(p, rel, digest, source, source_ref):
            "due_date": iso_date(bill.get("due_date")), "consumption": to_float(bill.get("consumption")),
            "consumption_unit": bill.get("unit"),
            "product": warranty.get("product") or None,
-           "warranty_until": add_months(date, warranty.get("months")) if warranty.get("months") else None,
            "reimburse": "to_submit" if medical.get("reimbursable") else None, "person": medical.get("person"),
            "file": rel, "file_hash": digest, "source": source, "source_ref": source_ref,
            "raw": json.dumps(p, ensure_ascii=False), "notes": p.get("note")}
@@ -169,7 +168,13 @@ def save_parsed(p, rel, digest, source, source_ref):
         doc["vendor"] = medical["provider"]
     maybe_dup = STORE.find_duplicate(vendor=doc["vendor"], doc_date=date, total=doc["total"])
     doc_id = STORE.add(doc, p.get("items") or [])
+    if warranty.get("months"):
+        until = add_months(date, warranty["months"])
+        item = next((i for i in STORE.get(doc_id)["items"] if i.get("tech")), None)
+        STORE.add_warranty(doc_id, warranty.get("product") or (item or {}).get("name_ru") or doc["vendor"], until,
+                           (item or {}).get("id"), (item or {}).get("price") or doc["total"])
     result = {"doc": STORE.get(doc_id), "possible_duplicate": maybe_dup}
+    result["tech"] = [i["name_ru"] or i["name_he"] for i in result["doc"]["items"] if i.get("tech") and not i.get("warranty_id")]
     if should_forward(result["doc"]):
         result["food"] = forward_to_food(doc_id)
     return result
@@ -234,13 +239,13 @@ def warranty_check():
     today = datetime.date.today()
     for w in STORE.warranties():
         try:
-            until = datetime.date.fromisoformat(w["warranty_until"])
+            until = datetime.date.fromisoformat(w["until"])
         except (TypeError, ValueError):
             continue
         left = (until - today).days
-        if 0 <= left <= days and not w["warranty_notified"]:
-            notify(f"Через {left} дн. заканчивается гарантия: {w['product'] or w['vendor']} (куплено {w['doc_date']}).")
-            STORE.update(w["id"], {"warranty_notified": 1})
+        if 0 <= left <= days and not w["notified"]:
+            notify(f"Через {left} дн. заканчивается гарантия: {w['product']} ({w['vendor']}, куплено {w['doc_date']}).")
+            STORE.mark_warranty_notified(w["id"])
 
 
 def background():
@@ -369,7 +374,8 @@ def import_shared(data):
         d = res["doc"]
         msg = (f"Уже есть: {d['vendor']} {d['total'] or ''} ₪" if res.get("duplicate") else
                f"{KINDS.get(d['kind'], '')}: {d['vendor']} · {d['total'] or '?'} ₪ · {d['doc_date']}"
-               + (" · ушло в «Еду»" if res.get("food") == "sent" else ""))
+               + (" · ушло в «Еду»" if res.get("food") == "sent" else "")
+               + (f" · техника: {', '.join(res['tech'][:3])} — поставить на гарантию? Вкладка «Гарантии»" if res.get("tech") else ""))
         notify(msg, "Чек сохранён")
     except Exception as exc:  # pylint: disable=broad-except
         log.exception("shared import")
@@ -398,7 +404,10 @@ def jarvis_action(action, data):
         today = datetime.date.today().isoformat()
         q = (data.get("query") or "").lower()
         rows = [w for w in STORE.warranties() if not q or q in f"{w['product']} {w['vendor']}".lower()]
-        return {"warranties": [w | {"active": (w["warranty_until"] or "") >= today} for w in rows]}
+        cands = [c for c in STORE.warranty_candidates() if not q or q in f"{c['product']} {c['name_he']}".lower()]
+        return {"warranties": [w | {"active": (w["until"] or "") >= today} for w in rows],
+                "not_registered": [{"product": c["product"], "vendor": c["vendor"], "bought": c["doc_date"]} for c in cands],
+                "hint": "not_registered — техника из чеков без оформленной гарантии; предложи добавить её во вкладке «Гарантии»"}
     if action == "reimburse":
         docs, _ = STORE.list(reimburse="to_submit", limit=50)
         return {"to_submit": [doc_short(d) for d in docs], "total": round(sum(d["total"] or 0 for d in docs), 2)}
@@ -476,7 +485,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/bills":
                 return self._send(200, {"bills": STORE.bills(qs.get("year"), qs.get("type"))})
             if url.path == "/api/warranties":
-                return self._send(200, {"warranties": STORE.warranties(), "today": datetime.date.today().isoformat()})
+                return self._send(200, {"warranties": STORE.warranties(), "candidates": STORE.warranty_candidates(),
+                                        "today": datetime.date.today().isoformat()})
             if url.path == "/api/settings":
                 return self._send(200, {"settings": get_settings(),
                                         "share": share_url() if HA else None, "share_state": STORE.meta_get("share_state"),
@@ -527,14 +537,30 @@ class Handler(BaseHTTPRequestHandler):
                     except OSError:
                         pass
                 return self._send(200, {"ok": True})
+            if url.path == "/api/warranty":
+                if data.get("dismiss_item"):
+                    STORE.dismiss_item(int(data["dismiss_item"]))
+                elif data.get("delete"):
+                    STORE.delete_warranty(int(data["delete"]))
+                elif data.get("id"):
+                    STORE.update_warranty(int(data["id"]), data.get("product"), data.get("until"))
+                else:
+                    doc = STORE.get(int(data["doc_id"]))
+                    until = data.get("until") or add_months(doc["doc_date"], data.get("months") or 12)
+                    item = next((i for i in doc["items"] if i["id"] == data.get("item_id")), None)
+                    STORE.add_warranty(doc["id"], data.get("product") or (item or {}).get("name_ru") or doc["vendor"], until,
+                                       data.get("item_id"), (item or {}).get("price") or doc["total"])
+                return self._send(200, {"warranties": STORE.warranties(), "candidates": STORE.warranty_candidates(),
+                                        "today": datetime.date.today().isoformat()})
             if url.path == "/api/doc/translate":
                 doc = STORE.get(int(data["id"]))
                 names = READER.translate([i["name_he"] for i in doc["items"] if i["name_he"] and (data.get("all") or not i["name_ru"])])
                 for i in doc["items"]:
                     ru = names.get(i["name_he"], "")
                     if ru:
-                        i["food"] = 0 if ru.startswith("!") else 1
-                    i["name_ru"] = i["name_ru"] or ru.lstrip("!").strip()
+                        i["food"] = 0 if ru[:1] in "!#" else 1
+                        i["tech"] = 1 if ru.startswith("#") else 0
+                        i["name_ru"] = ru.lstrip("!#").strip() if data.get("all") else (i["name_ru"] or ru.lstrip("!#").strip())
                 STORE.set_items(doc["id"], doc["items"])
                 return self._send(200, STORE.get(doc["id"]))
             if url.path == "/api/doc/food":

@@ -49,8 +49,16 @@ class Store:
                 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
             """)
             cols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
-            if "food" not in cols:
-                conn.execute("ALTER TABLE items ADD COLUMN food INTEGER")
+            for col in ("food INTEGER", "tech INTEGER", "tech_dismissed INTEGER"):
+                if col.split()[0] not in cols:
+                    conn.execute(f"ALTER TABLE items ADD COLUMN {col}")
+            conn.execute("""CREATE TABLE IF NOT EXISTS warranties (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id INTEGER, item_id INTEGER, product TEXT,
+                until TEXT, price REAL, notified INTEGER DEFAULT 0, created TEXT)""")
+            if not conn.execute("SELECT 1 FROM warranties LIMIT 1").fetchone():
+                conn.execute("INSERT INTO warranties(doc_id, product, until, price, notified, created) "
+                             "SELECT id, coalesce(product, vendor), warranty_until, total, warranty_notified, created FROM docs "
+                             "WHERE warranty_until IS NOT NULL AND warranty_until!=''")
             try:
                 conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(body, doc_id UNINDEXED, "
                              "tokenize='unicode61 remove_diacritics 2')")
@@ -83,9 +91,9 @@ class Store:
                                [doc[k] for k in DOC_FIELDS])
             doc_id = cur.lastrowid
             for it in items:
-                conn.execute("INSERT INTO items(doc_id, name_he, name_ru, qty, unit, price, code, food) VALUES (?,?,?,?,?,?,?,?)",
+                conn.execute("INSERT INTO items(doc_id, name_he, name_ru, qty, unit, price, code, food, tech) VALUES (?,?,?,?,?,?,?,?,?)",
                              (doc_id, it.get("he"), it.get("ru"), it.get("qty"), it.get("unit"), it.get("price"),
-                              it.get("code"), it.get("food")))
+                              it.get("code"), it.get("food"), it.get("tech")))
             self._index(conn, doc_id)
         return doc_id
 
@@ -99,19 +107,53 @@ class Store:
             self._index(conn, doc_id)
 
     def set_items(self, doc_id, items):
+        """Rewrite the lines in place (ids kept, so warranties stay attached)."""
         with self.lock, self.db() as conn:
-            conn.execute("DELETE FROM items WHERE doc_id=?", (doc_id,))
             for it in items:
-                conn.execute("INSERT INTO items(doc_id, name_he, name_ru, qty, unit, price, code, food) VALUES (?,?,?,?,?,?,?,?)",
-                             (doc_id, it.get("he") or it.get("name_he"), it.get("ru") or it.get("name_ru"),
-                              it.get("qty"), it.get("unit"), it.get("price"), it.get("code"), it.get("food")))
+                conn.execute("UPDATE items SET name_he=?, name_ru=?, qty=?, unit=?, price=?, food=?, tech=? WHERE id=? AND doc_id=?",
+                             (it.get("name_he"), it.get("name_ru"), it.get("qty"), it.get("unit"), it.get("price"),
+                              it.get("food"), it.get("tech"), it.get("id"), doc_id))
             self._index(conn, doc_id)
+
+    # ---------------- warranties ----------------
+    def add_warranty(self, doc_id, product, until, item_id=None, price=None):
+        with self.lock, self.db() as conn:
+            cur = conn.execute("INSERT INTO warranties(doc_id, item_id, product, until, price, created) VALUES (?,?,?,?,?,?)",
+                               (doc_id, item_id, product, until, price, datetime.datetime.now().isoformat(timespec="seconds")))
+            return cur.lastrowid
+
+    def update_warranty(self, wid, product=None, until=None):
+        with self.lock, self.db() as conn:
+            conn.execute("UPDATE warranties SET product=coalesce(?, product), until=coalesce(?, until), notified=0 WHERE id=?",
+                         (product, until, wid))
+
+    def delete_warranty(self, wid):
+        with self.lock, self.db() as conn:
+            conn.execute("DELETE FROM warranties WHERE id=?", (wid,))
+
+    def mark_warranty_notified(self, wid):
+        with self.lock, self.db() as conn:
+            conn.execute("UPDATE warranties SET notified=1 WHERE id=?", (wid,))
+
+    def dismiss_item(self, item_id):
+        with self.lock, self.db() as conn:
+            conn.execute("UPDATE items SET tech_dismissed=1 WHERE id=?", (item_id,))
+
+    def warranty_candidates(self):
+        """Appliances and gadgets on receipts that have no warranty yet and were not waved away."""
+        with self.db() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT i.id AS item_id, i.doc_id, coalesce(nullif(i.name_ru,''), i.name_he) AS product, i.name_he, i.price, "
+                "d.vendor, d.doc_date FROM items i JOIN docs d ON d.id=i.doc_id "
+                "WHERE i.tech=1 AND coalesce(i.tech_dismissed,0)=0 "
+                "AND NOT EXISTS (SELECT 1 FROM warranties w WHERE w.item_id=i.id) ORDER BY d.doc_date DESC")]
 
     def delete(self, doc_id):
         with self.lock, self.db() as conn:
             row = conn.execute("SELECT file FROM docs WHERE id=?", (doc_id,)).fetchone()
             conn.execute("DELETE FROM docs WHERE id=?", (doc_id,))
             conn.execute("DELETE FROM items WHERE doc_id=?", (doc_id,))
+            conn.execute("DELETE FROM warranties WHERE doc_id=?", (doc_id,))
             if self.fts:
                 conn.execute("DELETE FROM search WHERE doc_id=?", (doc_id,))
         return row["file"] if row else None
@@ -133,7 +175,11 @@ class Store:
                 return None
             doc = dict(row)
             doc["items"] = [dict(r) for r in conn.execute(
-                "SELECT id, name_he, name_ru, qty, unit, price, code, food FROM items WHERE doc_id=? ORDER BY id", (doc_id,))]
+                "SELECT i.id, name_he, name_ru, qty, unit, i.price, code, food, tech, tech_dismissed, w.id AS warranty_id, "
+                "w.until AS warranty_until FROM items i LEFT JOIN warranties w ON w.item_id=i.id "
+                "WHERE i.doc_id=? ORDER BY i.id", (doc_id,))]
+            doc["warranties"] = [dict(r) for r in conn.execute(
+                "SELECT id, item_id, product, until FROM warranties WHERE doc_id=? ORDER BY until", (doc_id,))]
         doc.pop("raw", None)
         return doc
 
@@ -252,8 +298,8 @@ class Store:
     def warranties(self):
         with self.db() as conn:
             return [dict(r) for r in conn.execute(
-                "SELECT id, vendor, product, doc_date, warranty_until, total, warranty_notified FROM docs "
-                "WHERE warranty_until IS NOT NULL AND warranty_until!='' ORDER BY warranty_until")]
+                "SELECT w.id, w.doc_id, w.item_id, w.product, w.until, coalesce(w.price, d.total) AS price, w.notified, "
+                "d.vendor, d.doc_date FROM warranties w JOIN docs d ON d.id=w.doc_id ORDER BY w.until")]
 
     def all_for_export(self):
         with self.db() as conn:
