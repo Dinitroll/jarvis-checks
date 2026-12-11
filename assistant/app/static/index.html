@@ -244,7 +244,8 @@
       <div class="row"><label class="k">Громкость</label><input type="range" min="0" max="1" step="0.05" data-k="voice.volume" data-num="1"></div>
       <div class="row"><label class="k">Тихо с</label><input type="time" class="val" data-k="voice.quiet_from"></div>
       <div class="row"><label class="k">до</label><input type="time" class="val" data-k="voice.quiet_to"></div>
-      <div class="row"><label class="k">Отклик на «Джарвис» (через |)</label><input type="text" class="val" data-k="voice.listen_phrase" placeholder="Слушаю. | Я здесь. | Да?"></div>
+      <div class="row"><div class="body">Отвечать голосом на «Джарвис»<div class="s">выкл — только короткий сигнал, можно сразу говорить</div></div><input type="checkbox" class="sw" data-k="voice.listen_reply"></div>
+      <div class="row"><label class="k">Фразы отклика (через |)</label><input type="text" class="val" data-k="voice.listen_phrase" placeholder="Слушаю. | Я здесь. | Да?"></div>
     </div>
     <div class="ftr" id="spkhint">В тихие часы Джарвис не говорит вслух, только присылает уведомления.</div>
     <div class="btnrow"><button class="btn" id="testvoice">Проверить голос</button></div>
@@ -418,7 +419,7 @@ async function loadCore() {
 const SAT_RU = {"Mic Noise Suppression": "Шумоподавление микрофона", "Voice pipeline": "Режим конвейера", "Wake word 2": "Второе слово-активатор",
   "Assistant 2": "Ассистент для второго слова", "Mic Auto Gain": "Автоусиление микрофона", "Mic Volume": "Громкость микрофона",
   "Stop Word Sensitivity": "Чувствительность «стоп»", "Wake Word 1 Sensitivity": "Чувствительность слова-активатора",
-  "Wake Word 2 Sensitivity": "Чувствительность второго слова", "Mute": "Микрофон выключен", "Thinking Sound": "Звук «думаю»",
+  "Wake Word 2 Sensitivity": "Чувствительность второго слова", "Mute": "Выключить микрофон (не слышит «Джарвис»)", "Thinking Sound": "Звук «думаю»",
   "Фраза активации": "Слово-активатор"};
 function satRow(x) {
   const short = x.name.replace(/^Jarvis Salon\s*/, "") || x.name;

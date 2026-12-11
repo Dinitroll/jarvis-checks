@@ -56,7 +56,7 @@ DEFAULT_SETTINGS = {
         "expiring": {"enabled": True, "time": "18:00"},
     },
     "voice": {"tts": "", "speaker": "", "volume": 0.5, "quiet_from": "22:30", "quiet_to": "07:00",
-              "listen_phrase": "Слушаю. | Я здесь. | Да? | На связи."},
+              "listen_phrase": "Слушаю. | Я здесь. | Да? | На связи.", "listen_reply": True},
     "notify": {"phones": [], "avatar": True},
     "smart": {"entity": "", "send_links": True, "home": "", "avoid": "Wolt", "prefer": ""},
     "weather": "",
@@ -772,6 +772,9 @@ def ensure_voice_clips(force=False):
     os.makedirs(VOICE_DIR, exist_ok=True)
     with open(os.path.join(VOICE_DIR, "list.txt"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(names) + "\n")
+    # The satellite reads this to choose: a spoken reply after the wake word, or just a short signal.
+    with open(os.path.join(VOICE_DIR, "mode.txt"), "w", encoding="utf-8") as fh:
+        fh.write("voice\n" if get_settings()["voice"].get("listen_reply", True) else "beep\n")
     return ["/local/jarvis/voice/" + n for n in names]
 
 
