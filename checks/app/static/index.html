@@ -166,7 +166,7 @@
   </section>
   <section id="bills"><div class="pills" id="btypes"></div><div id="blist"></div></section>
   <section id="warr"><div id="wlist"></div></section>
-  <section id="med"><div class="seg" id="mfilter"></div><div id="mlist"></div></section>
+  <section id="papers"><div id="plist"></div></section>
   <section id="settings">
     <div class="hdr">Общее</div>
     <div class="group">
@@ -198,7 +198,7 @@
   <button data-tab="spend"><svg class="i" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Траты</button>
   <button data-tab="bills"><svg class="i" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Счета</button>
   <button data-tab="warr"><svg class="i" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Гарантии</button>
-  <button data-tab="med"><svg class="i" viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg>Медицина</button>
+  <button data-tab="papers"><svg class="i" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>Бумаги</button>
 </nav>
 <div class="hud" id="toast"></div>
 <script>
@@ -224,7 +224,10 @@ const P = {
   phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>', heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8z"/>',
   baby: '<circle cx="12" cy="8" r="5"/><path d="M9 7h.01M15 7h.01M10 10a3 3 0 0 0 4 0M5 21a7 7 0 0 1 14 0"/>', gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/>',
   dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', tray: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>',
-  check: '<path d="M20 6 9 17l-5-5"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>', alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>', mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',
+  brief: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>', card: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="12" r="2"/><path d="M13 10h5M13 14h3"/>',
+  coin: '<circle cx="12" cy="12" r="9"/><path d="M9 9.5c0-1 1.3-1.8 3-1.8s3 .8 3 1.8-1.3 1.6-3 2-3 1-3 2 1.3 1.8 3 1.8 3-.8 3-1.8M12 6v12"/>',
+  ticket: '<path d="M3 7a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-3a2 2 0 0 0 0-4z"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>', alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',
 };
 const ic = (name) => `<svg class="i" viewBox="0 0 24 24">${P[name] || P.doc}</svg>`;
 const badge = (name, color) => `<div class="badge" style="background:var(--${color})">${ic(name)}</div>`;
@@ -233,10 +236,13 @@ const BILL = {"Вода": ["drop", "cyan"], "Электричество": ["bolt
 const CAT = {"Продукты": ["cart", "green"], "Аптека и уход": ["pill", "pink"], "Дом и техника": ["plug", "blue"], "Одежда и обувь": ["shirt", "purple"],
   "Кафе и рестораны": ["cup", "orange"], "Транспорт и топливо": ["car", "indigo"], "Коммунальные": ["home", "yellow"], "Связь и интернет": ["wifi", "cyan"],
   "Медицина": ["heart", "red"], "Дети": ["baby", "mint"], "Развлечения и подарки": ["gift", "teal"], "Другое": ["dots", "gray"]};
-const docIcon = (d) => d.kind === "bill" ? (BILL[d.bill_type] || KIND.bill) : d.kind === "receipt" && CAT[d.category] ? CAT[d.category] : (KIND[d.kind] || KIND.other);
+const DTYPE = {"Штраф": ["ticket", "red"], "Ришайон рехев": ["car", "indigo"], "Права": ["card", "blue"], "Страховка": ["shield", "teal"],
+  "Налоги": ["coin", "brown"], "Банк": ["coin", "green"], "Договор": ["doc", "brown"], "Письмо": ["mail", "cyan"], "Работа": ["brief", "orange"],
+  "Дети и школа": ["baby", "mint"], "Квартира": ["home", "purple"], "Госучреждения": ["building", "gray"], "Другое": ["doc", "gray"]};
+const docIcon = (d) => d.kind === "document" ? (DTYPE[d.doc_type] || DTYPE["Другое"]) : d.kind === "bill" ? (BILL[d.bill_type] || KIND.bill) : d.kind === "receipt" && CAT[d.category] ? CAT[d.category] : (KIND[d.kind] || KIND.other);
 const docBadge = (d) => badge(...docIcon(d));
 const bigBadge = (d) => { const [n, c] = docIcon(d); return `<div class="badge" style="background:var(--${c});width:52px;height:52px;border-radius:12px;font-size:28px">${ic(n)}</div>`; };
-const TITLES = {docs: "Документы", spend: "Траты", bills: "Счета", warr: "Гарантии", med: "Медицина", settings: "Настройки"};
+const TITLES = {docs: "Документы", spend: "Траты", bills: "Счета", warr: "Гарантии", papers: "Бумаги", settings: "Настройки"};
 let META = {kinds: {}, categories: [], bill_types: []};
 const F = {q: "", kind: "", category: "", from: "", to: ""};
 let CUR = "docs";
@@ -257,7 +263,7 @@ function goTab(t) {
   document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll("main section").forEach((s) => s.classList.toggle("on", s.id === t));
   $("title").textContent = TITLES[t]; window.scrollTo(0, 0);
-  ({docs: loadDocs, spend: loadSpend, bills: loadBills, warr: loadWarr, med: loadMed, settings: loadSettings})[t]();
+  ({docs: loadDocs, spend: loadSpend, bills: loadBills, warr: loadWarr, papers: loadPapers, settings: loadSettings})[t]();
 }
 function seg(el, items, cur, set) {
   el.innerHTML = items.map(([v, label]) => `<button data-v="${esc(v)}" class="${v === cur ? "on" : ""}">${esc(label)}</button>`).join("");
@@ -266,7 +272,7 @@ function seg(el, items, cur, set) {
 
 // ---------- documents ----------
 function renderFilters() {
-  seg($("kinds"), [["", "Все"], ["receipt", "Чеки"], ["bill", "Счета"], ["medical", "Медицина"], ["other", "Другое"]], F.kind, (v) => { F.kind = v; renderFilters(); loadDocs(); });
+  seg($("kinds"), [["", "Все"], ["receipt", "Чеки"], ["bill", "Счета"], ["document", "Бумаги"], ["medical", "Медицина"]], F.kind, (v) => { F.kind = v; renderFilters(); loadDocs(); });
   const per = F.from || F.to ? `${F.from ? sdate(F.from) : "…"} – ${F.to ? sdate(F.to) : "…"}` : "Период";
   seg($("cats"), [["@period", per], ["", "Все категории"], ...META.categories.map((c) => [c, c])], F.category, (v) => {
     if (v === "@period") { const r = $("drow"); r.style.display = r.style.display === "none" ? "" : "none"; return; }
@@ -281,14 +287,16 @@ function setDocsFilter(o) { Object.assign(F, {q: "", kind: "", category: "", fro
   $("drow").style.display = F.from || F.to ? "" : "none"; renderFilters(); goTab("docs"); }
 $("q").oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(() => { F.q = $("q").value.trim(); loadDocs(); }, 300); };
 function docRow(d, hits) {
-  const sub = d.kind === "bill" ? [d.bill_type, d.period_from && d.period_to ? `${sdate(d.period_from)} – ${sdate(d.period_to)}` : sdate(d.doc_date), d.consumption ? `${d.consumption} ${d.consumption_unit || ""}` : ""]
+  const sub = d.kind === "document" ? [sdate(d.doc_date), d.doc_type, d.status === "open" && d.due_date ? "до " + sdate(d.due_date) : d.status === "paid" ? "оплачено" : ""] : d.kind === "bill" ? [d.bill_type, d.period_from && d.period_to ? `${sdate(d.period_from)} – ${sdate(d.period_to)}` : sdate(d.doc_date), d.consumption ? `${d.consumption} ${d.consumption_unit || ""}` : ""]
     : [sdate(d.doc_date), d.category !== "Другое" ? d.category : "", d.n_items ? d.n_items + " поз." : ""];
   return `<div class="row tap ic" onclick="openDoc(${d.id})">${docBadge(d)}
-    <div class="body"><div class="t">${esc(d.vendor || "?")}</div><div class="s">${sub.filter(Boolean).map(esc).join(" · ")}</div>
+    <div class="body"><div class="t">${esc((d.kind === "document" ? d.title : "") || d.vendor || "?")}</div><div class="s">${sub.filter(Boolean).map(esc).join(" · ")}</div>
     ${(hits || []).slice(0, 3).map((i) => `<div class="hit">${esc(i.name_ru || i.name_he)}${i.price != null ? " · " + money(i.price) : ""}</div>`).join("")}</div>
     <div class="v strong">${money(d.total)}${d.reimburse === "to_submit" ? '<div><span class="tag orange">на возврат</span></div>' : ""}</div><span class="chev">❯</span></div>`;
 }
 async function loadDocs() {
+  if (F.kind === "medical" && !F.q) { $("cats").style.display = "none"; return loadMed(); }
+  $("cats").style.display = "";
   const p = new URLSearchParams(Object.entries(F).filter(([, v]) => v));
   try {
     const r = await api("api/docs?" + p);
@@ -317,17 +325,26 @@ window.openDoc = async (id) => {
   const d = await api("api/doc?id=" + id);
   const opt = (list, cur) => list.map((v) => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
   const kindOpt = Object.entries(META.kinds).map(([k, v]) => `<option value="${k}" ${k === d.kind ? "selected" : ""}>${v}</option>`).join("");
-  const box = sheet(d.vendor, "Закрыть", "Готово", `
+  const isDoc = d.kind === "document", payable = isDoc || d.kind === "bill";
+  const box = sheet(isDoc ? (d.title || d.vendor) : d.vendor, "Закрыть", "Готово", `
+    ${isDoc && d.summary ? `<div class="hero" style="font-size:16px;line-height:1.45;margin:4px 0 12px">${esc(d.summary)}</div>` : ""}
+    ${payable && d.status ? `<div class="group" style="margin-bottom:12px"><div class="row"><div class="body"><div class="t">${d.status === "paid" ? "Оплачено / сделано" : "Ждёт оплаты или действия"}</div>
+      <div class="s">${d.status === "paid" ? (d.paid_date ? fdate(d.paid_date) : "") : d.due_date ? "срок " + fdate(d.due_date) : ""}</div></div><input type="checkbox" class="sw" data-paidsw ${d.status === "paid" ? "checked" : ""}></div></div>` : ""}
     <div style="display:flex;align-items:center;gap:12px;margin:4px 0 6px">${bigBadge(d)}
       <div><div style="font-size:28px;font-weight:700">${money(d.total)}</div><div style="color:var(--sec);font-size:15px">${esc(fdate(d.doc_date))}${d.vendor_he ? " · " + esc(d.vendor_he) : ""}</div></div></div>
-    <div class="btnrow" style="margin:10px 0 0">${d.file ? `<a class="btn" href="api/file?id=${d.id}" target="_blank">Оригинал</a>` : ""}${d.category === "Продукты" && !d.food_sent ? `<button class="btn" data-food>В «Еду»</button>` : ""}</div>
+    <div class="btnrow" style="margin:10px 0 0">${d.file ? `<button class="btn" data-orig>Оригинал</button>` : ""}${d.category === "Продукты" && !d.food_sent ? `<button class="btn" data-food>В «Еду»</button>` : ""}</div>
+    ${payable ? `<div class="btnrow" style="margin:10px 0 0"><button class="btn" data-pay>${d.status === "paid" ? "Ещё оплата" : "Приложить оплату"}</button><button class="btn" data-page>Добавить файл</button></div>` : ""}
+    ${d.attachments.length ? `<div class="hdr">Файлы</div><div class="group">${d.attachments.map((a) => `<div class="row tap ic" data-att="${a.id}">${badge(a.role === "payment" ? "check" : "doc", a.role === "payment" ? "green" : "gray")}
+      <div class="body"><div class="t">${a.role === "payment" ? "Подтверждение оплаты" : esc(a.note || "Файл")}</div><div class="s">${esc(fdate((a.created || "").slice(0, 10)))}</div></div><span class="chev">❯</span></div>`).join("")}</div>` : ""}
     <div class="hdr">Документ</div>
     <div class="group">
       ${field("Тип", `<select class="val" data-f="kind">${kindOpt}</select>`)}
-      ${field("Магазин", `<input class="val" data-f="vendor" value="${esc(d.vendor)}">`)}
+      ${isDoc ? field("Название", `<input class="val" data-f="title" value="${esc(d.title || "")}">`) + field("Вид", `<select class="val" data-f="doc_type">${opt(META.doc_types, d.doc_type)}</select>`) : ""}
+      ${field(isDoc ? "От кого" : "Магазин", `<input class="val" data-f="vendor" value="${esc(d.vendor)}">`)}
       ${field("Дата", `<input class="val" type="date" data-f="doc_date" value="${esc(d.doc_date)}">`)}
       ${field("Сумма, ₪", `<input class="val" data-f="total" inputmode="decimal" value="${d.total ?? ""}">`)}
-      ${field("Категория", `<select class="val" data-f="category">${opt(META.categories, d.category)}</select>`)}
+      ${isDoc ? "" : field("Категория", `<select class="val" data-f="category">${opt(META.categories, d.category)}</select>`)}
+      ${isDoc ? field("Сделать до", `<input class="val" type="date" data-f="due_date" value="${esc(d.due_date || "")}">`) + field("Действует до", `<input class="val" type="date" data-f="valid_until" value="${esc(d.valid_until || "")}">`) + field("Номер", `<input class="val" data-f="ref_number" placeholder="—" value="${esc(d.ref_number || "")}">`) : ""}
       ${field("Заметка", `<input class="val" data-f="notes" placeholder="—" value="${esc(d.notes || "")}">`)}
     </div>
     ${d.kind === "bill" ? `<div class="hdr">Счёт</div><div class="group">
@@ -341,9 +358,9 @@ window.openDoc = async (id) => {
       ${field("Статус", `<select class="val" data-f="reimburse">${[["", "не нужен"], ["to_submit", "подать"], ["submitted", "подано"], ["refunded", "вернули"]].map(([v, l]) => `<option value="${v}" ${v === (d.reimburse || "") ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
       ${field("Вернули, ₪", `<input class="val" data-f="reimbursed" inputmode="decimal" placeholder="—" value="${d.reimbursed ?? ""}">`)}
       ${field("На кого", `<input class="val" data-f="person" placeholder="—" value="${esc(d.person || "")}">`)}</div>` : ""}
-    <div class="hdr">Гарантия</div>
+    ${isDoc ? "" : `<div class="hdr">Гарантия</div>
     <div class="group">${d.warranties.map((w) => `<div class="row ic">${badge("shield", "blue")}<div class="body"><div class="t">${esc(w.product)}</div></div><div class="v">до ${esc(fdate(w.until))}</div></div>`).join("")}
-      <div class="row tap" data-wdoc><div class="body" style="color:var(--blue)">Добавить гарантию</div></div></div>
+      <div class="row tap" data-wdoc><div class="body" style="color:var(--blue)">Добавить гарантию</div></div></div>`}
     ${d.items.length ? `<div class="hdr"><span>Позиции</span><span>${d.items.length}</span></div><div class="group">${d.items.map((i) => `<div class="row">
       <div class="body"><div class="t">${esc(i.name_ru || i.name_he)}</div><div class="s">${i.name_ru ? `<span dir="rtl">${esc(i.name_he)}</span>` : ""}${i.qty && i.qty != 1 ? (i.name_ru ? " · " : "") + esc(i.qty) + (i.unit === "кг" ? " кг" : " шт") : ""}</div></div>
       <div class="v strong">${money(i.price)}${i.warranty_id ? `<div><span class="tag green">гарантия до ${esc(sdate(i.warranty_until))}</span></div>` : i.tech ? `<div><button class="link" style="font-size:13px" data-witem="${i.id}">На гарантию</button></div>` : ""}</div></div>`).join("")}</div>` : ""}
@@ -360,7 +377,12 @@ window.openDoc = async (id) => {
     if (!confirm("Удалить документ и его оригинал? Это не отменить.")) return;
     await api("api/doc/delete", {method: "POST", body: JSON.stringify({id})}); close(); toast("Удалено"); refresh();
   };
-  box.querySelector("[data-wdoc]").onclick = () => { close(); addWarranty({doc_id: id, product: d.vendor, doc_date: d.doc_date}); };
+  const wd = box.querySelector("[data-wdoc]"); if (wd) wd.onclick = () => { close(); addWarranty({doc_id: id, product: d.vendor, doc_date: d.doc_date}); };
+  const ob = box.querySelector("[data-orig]"); if (ob) ob.onclick = () => viewFile(`api/file?id=${d.id}`, d.title || d.vendor);
+  box.querySelectorAll("[data-att]").forEach((r) => r.onclick = () => viewFile(`api/attachment?id=${r.dataset.att}`, r.querySelector(".t").textContent));
+  const pb = box.querySelector("[data-pay]"); if (pb) pb.onclick = () => pickFile("image/*,application/pdf", (f) => { close(); attachFile(id, "payment", f); });
+  const pg = box.querySelector("[data-page]"); if (pg) pg.onclick = () => pickFile("image/*,application/pdf", (f) => { close(); attachFile(id, "page", f); });
+  const ps = box.querySelector("[data-paidsw]"); if (ps) ps.onchange = async () => { await api("api/doc/paid", {method: "POST", body: JSON.stringify({id, paid: ps.checked})}); toast(ps.checked ? "Отмечено" : "Снова ждёт"); refresh(); };
   box.querySelectorAll("[data-witem]").forEach((b) => b.onclick = () => {
     const it = d.items.find((i) => i.id === +b.dataset.witem);
     close(); addWarranty({doc_id: id, item_id: it.id, product: it.name_ru || it.name_he, doc_date: d.doc_date});
@@ -369,6 +391,38 @@ window.openDoc = async (id) => {
   if (fb) fb.onclick = async () => { await api("api/doc/food", {method: "POST", body: JSON.stringify({id})}); close(); toast("Отправлено в «Еду»"); };
 };
 function refresh() { goTab(CUR); warrBadge(); }
+async function pickTarget(payDoc) {
+  const r = await api("api/papers");
+  const open = [...r.docs.filter((d) => d.status === "open"), ...r.open_bills];
+  if (!open.length) { toast("Нет неоплаченных документов — оплата сохранена отдельно"); return; }
+  const box = sheet("К чему приложить оплату?", "Не надо", "", `<div class="group" style="margin-top:6px">${open.map((d) => `<div class="row tap ic" data-to="${d.id}">${docBadge(d)}
+    <div class="body"><div class="t">${esc(d.title || d.bill_type || d.vendor)}</div><div class="s">${d.due_date ? "до " + esc(sdate(d.due_date)) : esc(sdate(d.doc_date))}</div></div><div class="v strong">${money(d.total)}</div></div>`).join("")}</div>`);
+  box.querySelectorAll("[data-to]").forEach((row) => row.onclick = async () => {
+    await api("api/doc/paid", {method: "POST", body: JSON.stringify({id: +row.dataset.to, from_doc: payDoc.id})}); box.remove(); toast("Оплачено ✓"); refresh(); });
+}
+function viewFile(url, title) {
+  const box = document.createElement("div"); box.className = "modal";
+  box.innerHTML = `<div class="sheet" style="height:94vh;display:flex;flex-direction:column;padding-bottom:0"><div class="grab"></div>
+    <div class="nav"><button class="link" data-l>Закрыть</button><b>${esc(title || "Оригинал")}</b><a class="link" style="text-align:right;text-decoration:none" href="${url}" download>Скачать</a></div>
+    <div class="ftr" style="margin:0 0 8px">Копия хранится у тебя на Home Assistant и не зависит от магазина или сайта.</div>
+    <div data-view style="flex:1;overflow:auto;border-radius:12px;background:#fff;-webkit-overflow-scrolling:touch"></div></div>`;
+  document.body.appendChild(box);
+  const v = box.querySelector("[data-view]"), img = new Image();
+  img.style.cssText = "width:100%;display:block"; img.alt = "";
+  img.onload = () => v.appendChild(img);
+  img.onerror = () => { v.innerHTML = `<iframe src="${url}" style="width:100%;height:100%;border:0"></iframe>`; };
+  img.src = url;
+  box.querySelector("[data-l]").onclick = () => box.remove();
+}
+function pickFile(accept, cb) { const i = document.createElement("input"); i.type = "file"; i.accept = accept; i.onchange = () => i.files[0] && cb(i.files[0]); i.click(); }
+async function attachFile(docId, role, file) {
+  toast(role === "payment" ? "Прикладываю оплату…" : "Добавляю…", 1200);
+  const body = await shrink(file);
+  const res = await fetch("api/upload", {method: "POST", headers: {"Content-Type": file.type === "application/pdf" ? "application/pdf" : "image/jpeg",
+    "X-Filename": encodeURIComponent(file.name), "X-Attach-To": String(docId), "X-Role": role}, body});
+  if (!res.ok) { toast("Ошибка: " + ((await res.json().catch(() => ({}))).error || res.status)); return; }
+  toast(role === "payment" ? "Оплачено ✓" : "Добавлено"); refresh(); openDoc(docId);
+}
 
 // ---------- adding ----------
 function shrink(file) {
@@ -387,6 +441,9 @@ function shrink(file) {
 }
 function addedText(r) {
   if (r.duplicate) return `Уже есть: ${r.doc.vendor} ${money(r.doc.total)}`;
+  if (r.paid) return `Оплата приложена: ${r.doc.title || r.doc.vendor} — оплачено`;
+  if (r.unmatched_payment) { setTimeout(() => pickTarget(r.doc), 400); return "Подтверждение оплаты — выбери, к чему приложить"; }
+  if (r.doc.kind === "document") return `${r.doc.title || r.doc.vendor}${r.doc.due_date ? " · до " + sdate(r.doc.due_date) : ""}`;
   const d = r.doc;
   return `${d.vendor} · ${money(d.total)}${r.food === "sent" ? " · ушло в «Еду»" : ""}${r.possible_duplicate ? " · похоже на повтор" : ""}${(r.tech || []).length ? " · техника: " + r.tech.slice(0, 3).join(", ") + " — см. «Гарантии»" : ""}`;
 }
@@ -523,15 +580,34 @@ async function loadWarr(r) {
 }
 window.dismissCand = async (item_id) => { loadWarr(await api("api/warranty", {method: "POST", body: JSON.stringify({dismiss_item: item_id})})); warrBadge(); };
 
-// ---------- medical ----------
+// ---------- papers ----------
+async function loadPapers() {
+  const r = await api("api/papers");
+  const left = (d) => Math.round((new Date(d + "T12:00") - new Date(r.today + "T12:00")) / 864e5);
+  const due = (d) => { if (!d.due_date) return ""; const n = left(d.due_date); return `<span class="tag ${n < 0 ? "orange" : n <= 7 ? "orange" : "gray"}">${n < 0 ? "просрочено" : n === 0 ? "сегодня" : "до " + sdate(d.due_date)}</span>`; };
+  const prow = (d) => `<div class="row tap ic" onclick="openDoc(${d.id})">${docBadge(d)}<div class="body"><div class="t">${esc(d.title || d.bill_type || d.vendor)}</div>
+    <div class="s">${esc([d.kind === "document" ? d.vendor : d.vendor, sdate(d.doc_date)].filter(Boolean).join(" · "))}</div></div>
+    <div class="v">${d.total ? `<div class="strong" style="color:var(--text)">${money(d.total)}</div>` : ""}${d.status === "open" ? due(d) : d.status === "paid" ? '<span class="tag green">оплачено</span>' : ""}</div><span class="chev">❯</span></div>`;
+  const open = [...r.docs.filter((d) => d.status === "open"), ...r.open_bills].sort((a, b) => (a.due_date || "9") < (b.due_date || "9") ? -1 : 1);
+  const valid = r.docs.filter((d) => d.valid_until).sort((a, b) => a.valid_until < b.valid_until ? -1 : 1);
+  const rest = r.docs.filter((d) => d.status !== "open" && !d.valid_until);
+  let html = "";
+  if (open.length) html += `<div class="hdr">Ждут оплаты или действия</div><div class="group">${open.map(prow).join("")}</div><div class="ftr">Пришли подтверждение оплаты — сам найду документ и отмечу. Напомню за 7 и 2 дня и в последний день.</div>`;
+  if (valid.length) html += `<div class="hdr">Срок действия</div><div class="group">${valid.map((d) => { const n = left(d.valid_until);
+    return `<div class="row tap ic" onclick="openDoc(${d.id})">${docBadge(d)}<div class="body"><div class="t">${esc(d.title || d.doc_type)}</div><div class="s">${esc(d.vendor || "")}</div></div>
+      <div class="v"><span class="tag ${n < 0 ? "gray" : n <= 30 ? "orange" : "green"}">${n < 0 ? "истёк" : "до " + sdate(d.valid_until)}</span></div><span class="chev">❯</span></div>`; }).join("")}</div>`;
+  if (rest.length) html += `<div class="hdr">Все бумаги</div><div class="group">${rest.map(prow).join("")}</div>`;
+  $("plist").innerHTML = html || empty("mail", "Бумаг пока нет.<br>Сфотографируй штраф, письмо, ришайон рехев или страховку — сохраню оригинал и объясню по-русски, что там.");
+}
+
+// ---------- medical (inside «Документы» → Медицина) ----------
 let MF = "to_submit";
 async function loadMed() {
-  seg($("mfilter"), [["to_submit", "Подать"], ["submitted", "Подано"], ["refunded", "Вернули"], ["", "Все"]], MF, (v) => { MF = v; loadMed(); });
   const r = await api("api/docs?" + (MF ? "reimburse=" + MF : "kind=medical"));
   const sum = r.docs.reduce((s, d) => s + (d.total || 0), 0);
-  $("mlist").innerHTML = r.docs.length ? `<div class="hero" style="margin-bottom:4px"><div class="lbl">${MF === "to_submit" ? "Можно вернуть из купат холим или страховки" : MF === "submitted" ? "Ждём возврата" : MF === "refunded" ? "Вернули" : "Медицинские документы"}</div><div class="num">${money(sum)}</div><div class="lbl">${r.docs.length} шт.</div></div>
-    <div class="group" style="margin-top:12px">${r.docs.map((d) => docRow(d)).join("")}</div>`
-    : empty("cross", MF === "to_submit" ? "Нечего подавать на возврат" : "Здесь пусто");
+  $("list").innerHTML = `<div class="pills" id="mfilter"></div>` + (r.docs.length ? `<div class="hero"><div class="lbl">${MF === "to_submit" ? "Можно вернуть из купат холим или страховки" : MF === "submitted" ? "Ждём возврата" : MF === "refunded" ? "Вернули" : "Медицинские документы"}</div><div class="num">${money(sum)}</div><div class="lbl">${r.docs.length} шт.</div></div>
+    <div class="group" style="margin-top:12px">${r.docs.map((d) => docRow(d)).join("")}</div>` : empty("cross", MF === "to_submit" ? "Нечего подавать на возврат" : "Здесь пусто"));
+  seg($("mfilter"), [["to_submit", "Подать на возврат"], ["submitted", "Подано"], ["refunded", "Вернули"], ["", "Все медицинские"]], MF, (v) => { MF = v; loadMed(); });
 }
 
 // ---------- settings ----------

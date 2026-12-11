@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ha import HAClient
 from reader import Reader, add_months, to_float, iso_date
-from store import Store, KINDS, CATEGORIES, BILL_TYPES
+from store import Store, KINDS, CATEGORIES, BILL_TYPES, DOC_TYPES
 
 os.environ.setdefault("TZ", "Asia/Jerusalem")
 time.tzset()
@@ -151,8 +151,48 @@ def import_text(text, source, source_ref=None):
     return save_parsed(parsed, rel, digest, source, source_ref)
 
 
+def _digits(v):
+    return re.sub(r"\D", "", str(v or ""))
+
+
+def match_payment(pay):
+    """Find the open document or bill a payment confirmation belongs to."""
+    ref, amount = _digits(pay.get("ref")), to_float(pay.get("amount"))
+    best, score = None, 0
+    for d in STORE.open_items():
+        sc = 0
+        if ref and len(ref) >= 4 and _digits(d.get("ref_number")) and (ref in _digits(d["ref_number"]) or _digits(d["ref_number"]) in ref):
+            sc += 3
+        if amount and d.get("total") and abs(d["total"] - amount) < 0.01:
+            sc += 2
+        to = (pay.get("paid_to") or "").lower()
+        if to and any(w in to for w in re.findall(r"\w{4,}", f"{d.get('vendor') or ''} {d.get('title') or ''}".lower())):
+            sc += 1
+        if sc > score:
+            best, score = d, sc
+    return best if score >= 2 else None
+
+
+def mark_paid(doc_id, rel=None, paid_date=None):
+    if rel:
+        STORE.add_attachment(doc_id, rel, "payment", "Подтверждение оплаты")
+    STORE.update(doc_id, {"status": "paid", "paid_date": paid_date or datetime.date.today().isoformat()})
+
+
 def save_parsed(p, rel, digest, source, source_ref):
+    if p["kind"] == "payment":
+        pay = p.get("payment") or {}
+        target = match_payment({**pay, "amount": pay.get("amount") or p.get("total")})
+        if target:
+            mark_paid(target["id"], rel, iso_date(pay.get("date")) or p.get("date"))
+            return {"doc": STORE.get(target["id"]), "paid": True}
+        p["kind"], p["document"] = "document", {"type": "Другое", "title": f"Оплата: {pay.get('paid_to') or p.get('vendor') or ''}".strip(),
+                                                "summary": f"Подтверждение оплаты {pay.get('amount') or p.get('total') or ''} ₪"
+                                                           f"{' за ' + str(pay.get('ref')) if pay.get('ref') else ''}. Не нашёл, к какому документу его приложить.",
+                                                "ref": pay.get("ref")}
+        p["unmatched_payment"] = True
     bill, warranty, medical = p.get("bill") or {}, p.get("warranty") or {}, p.get("medical") or {}
+    document = p.get("document") or {}
     date = p.get("date") or datetime.date.today().isoformat()
     doc = {"kind": p["kind"], "vendor": p.get("vendor") or p.get("vendor_he") or "?", "vendor_he": p.get("vendor_he"),
            "category": p.get("category"), "doc_date": date, "total": p.get("total"), "currency": "ILS",
@@ -163,7 +203,17 @@ def save_parsed(p, rel, digest, source, source_ref):
            "product": warranty.get("product") or None,
            "reimburse": "to_submit" if medical.get("reimbursable") else None, "person": medical.get("person"),
            "file": rel, "file_hash": digest, "source": source, "source_ref": source_ref,
-           "raw": json.dumps(p, ensure_ascii=False), "notes": p.get("note")}
+           "raw": json.dumps(p, ensure_ascii=False), "notes": p.get("note"),
+           "title": document.get("title"), "summary": document.get("summary"),
+           "doc_type": document.get("type") if document.get("type") in DOC_TYPES else ("Другое" if document else None),
+           "valid_until": iso_date(document.get("valid_until")), "ref_number": document.get("ref"),
+           "status": "open" if (document.get("action_needed") or (p["kind"] == "bill" and bill.get("due_date") and not bill.get("autopay"))) else None}
+    if document:
+        doc["due_date"] = iso_date(document.get("due_date")) or doc["due_date"]
+        doc["total"] = doc["total"] if doc["total"] is not None else to_float(document.get("amount"))
+        doc["category"] = None if p["kind"] == "document" else doc["category"]
+        if document.get("issuer") and (not p.get("vendor") or p["kind"] == "document"):
+            doc["vendor"] = document["issuer"]
     if p["kind"] == "medical" and medical.get("provider") and not p.get("vendor"):
         doc["vendor"] = medical["provider"]
     maybe_dup = STORE.find_duplicate(vendor=doc["vendor"], doc_date=date, total=doc["total"])
@@ -173,7 +223,7 @@ def save_parsed(p, rel, digest, source, source_ref):
         item = next((i for i in STORE.get(doc_id)["items"] if i.get("tech")), None)
         STORE.add_warranty(doc_id, warranty.get("product") or (item or {}).get("name_ru") or doc["vendor"], until,
                            (item or {}).get("id"), (item or {}).get("price") or doc["total"])
-    result = {"doc": STORE.get(doc_id), "possible_duplicate": maybe_dup}
+    result = {"doc": STORE.get(doc_id), "possible_duplicate": maybe_dup, "unmatched_payment": p.get("unmatched_payment")}
     result["tech"] = [i["name_ru"] or i["name_he"] for i in result["doc"]["items"] if i.get("tech") and not i.get("warranty_id")]
     if should_forward(result["doc"]):
         result["food"] = forward_to_food(doc_id)
@@ -248,6 +298,37 @@ def warranty_check():
             STORE.mark_warranty_notified(w["id"])
 
 
+def due_reminders():
+    """Fines and bills: 7 days, 2 days and the day itself. Licences and insurance: 30 and 7 days before."""
+    today = datetime.date.today()
+    for d in STORE.open_items():
+        try:
+            left = (datetime.date.fromisoformat(d["due_date"]) - today).days
+        except (TypeError, ValueError):
+            continue
+        done = set((d.get("reminded") or "").split(","))
+        mark = next((m for m in ("0", "2", "7") if left <= int(m) and m not in done), None)
+        if mark is None or left < -1:
+            continue
+        what = d.get("title") or d.get("bill_type") or d.get("vendor")
+        when = "сегодня" if left <= 0 else ("завтра" if left == 1 else f"через {left} дн.")
+        notify(f"{what}: срок {when} ({d['due_date']}){' · ' + str(d['total']) + ' ₪' if d.get('total') else ''}. "
+               "Когда оплатишь — пришли подтверждение, отмечу.", "Не забудь оплатить")
+        STORE.update(d["id"], {"reminded": ",".join(sorted(done | {m for m in ("0", "2", "7") if int(m) >= int(mark)} - {""}))})
+    for d in STORE.valid_items():
+        try:
+            left = (datetime.date.fromisoformat(d["valid_until"]) - today).days
+        except (TypeError, ValueError):
+            continue
+        done = set((d.get("reminded") or "").split(","))
+        mark = next((m for m in ("v7", "v30") if left <= int(m[1:]) and m not in done), None)
+        if mark is None or left < 0:
+            continue
+        notify(f"{d.get('title') or d.get('doc_type')}: действует до {d['valid_until']} — осталось {left} дн. Пора продлевать.",
+               "Скоро заканчивается")
+        STORE.update(d["id"], {"reminded": ",".join(sorted(done | {m for m in ("v7", "v30") if int(m[1:]) >= int(mark[1:])} - {""}))})
+
+
 def background():
     last_day, share_done = None, False
     while True:
@@ -264,6 +345,7 @@ def background():
                 if today != last_day and datetime.datetime.now().hour >= 10:
                     last_day = today
                     warranty_check()
+                    due_reminders()
         except Exception:  # pylint: disable=broad-except
             log.exception("background")
         time.sleep(30)
@@ -447,7 +529,29 @@ def import_from_food(data):
     return {"doc_id": doc_id}
 
 
+def doc_brief(d):
+    return {k: d.get(k) for k in ("id", "kind", "title", "vendor", "doc_type", "bill_type", "doc_date", "due_date",
+                                  "valid_until", "total", "status", "paid_date", "summary", "ref_number")}
+
+
 def jarvis_action(action, data):
+    if action == "papers":
+        q = (data.get("query") or "").strip()
+        if q:
+            docs, _ = STORE.list(q=q, limit=10)
+            docs = [d for d in docs if d["kind"] in ("document", "bill")] or docs
+        else:
+            docs = [STORE.get(d["id"]) for d in STORE.open_items()]
+        valid = [d for d in STORE.valid_items() if d["valid_until"] <= (datetime.date.today() + datetime.timedelta(days=60)).isoformat()]
+        return {"docs": [doc_brief(d) for d in docs[:10]], "expiring_soon": valid,
+                "hint": "без query — всё, что ждёт оплаты или действия; summary — что в документе по-русски"}
+    if action == "paid":
+        q = (data.get("query") or "").strip()
+        cands = [d for d in STORE.open_items() if not q or q.lower() in f"{d.get('title')} {d.get('vendor')} {d.get('bill_type')} {d.get('doc_type')}".lower()]
+        if len(cands) != 1:
+            return {"error": "уточни, что оплачено" if cands else "не нашёл неоплаченного", "candidates": [doc_brief(d) for d in cands[:5]]}
+        mark_paid(cands[0]["id"])
+        return {"ok": True, "paid": doc_brief(STORE.get(cands[0]["id"]))}
     if action == "import_from_food":
         return import_from_food(data)
     if action == "upload":
@@ -516,7 +620,8 @@ def receipt_html(d, doc):
         rows.append(f"<tr><td>{e(it.get('name'))}<div class=s>{e(it.get('code'))}</div>{extra}</td><td>{e(qty)}</td>"
                     f"<td>{e(it.get('total') or it.get('price'))}</td></tr>")
     pays = "".join(f"<tr><td>{e(p.get('name'))}</td><td></td><td>{e(p.get('amount'))}</td></tr>" for p in d.get("payments") or [])
-    link = (f"<p><a href='{e(doc.get('source_ref'))}' target=_blank>Открыть у магазина</a></p>"
+    link = ("<p class=c style='font-size:12px'>Копия электронного чека, сохранённая на Home Assistant. "
+            f"<a href='{e(doc.get('source_ref'))}' target=_blank>Страница магазина</a></p>"
             if str(doc.get("source_ref") or "").startswith("http") else "")
     return f"""<!DOCTYPE html><html lang=he dir=rtl><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>{e((store.get('business') or {}).get('name'))}</title>
@@ -559,7 +664,7 @@ class Handler(BaseHTTPRequestHandler):
                 with open(os.path.join(STATIC, "index.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
             if url.path == "/api/meta":
-                return self._send(200, {"kinds": KINDS, "categories": CATEGORIES, "bill_types": BILL_TYPES})
+                return self._send(200, {"kinds": KINDS, "categories": CATEGORIES, "bill_types": BILL_TYPES, "doc_types": DOC_TYPES})
             if url.path == "/api/docs":
                 docs, matches = STORE.list(q=qs.get("q"), kind=qs.get("kind"), category=qs.get("category"),
                                            month=qs.get("month"), year=qs.get("year"), reimburse=qs.get("reimburse"),
@@ -578,6 +683,18 @@ class Handler(BaseHTTPRequestHandler):
                 if path.endswith(".json"):
                     return self._send(200, receipt_html(json.loads(content), doc).encode(), "text/html; charset=utf-8")
                 return self._send(200, content, MIME.get(path.rsplit(".", 1)[-1], "application/octet-stream"))
+            if url.path == "/api/attachment":
+                att = STORE.attachment(int(qs.get("id", 0)))
+                if not att:
+                    return self._send(404, {"error": "нет файла"})
+                path = os.path.join(MEDIA_ROOT, att["file"])
+                with open(path, "rb") as fh:
+                    return self._send(200, fh.read(), MIME.get(path.rsplit(".", 1)[-1], "application/octet-stream"))
+            if url.path == "/api/papers":
+                docs, _ = STORE.list(kind="document", limit=1000)
+                bills_open = [d for d in STORE.list(kind="bill", status="open", limit=200)[0]]
+                return self._send(200, {"docs": docs, "open_bills": bills_open, "today": datetime.date.today().isoformat(),
+                                        "types": DOC_TYPES})
             if url.path == "/api/stats":
                 return self._send(200, stats(qs.get("period"), qs.get("from"), qs.get("to"), items=True))
             if url.path == "/api/bills":
@@ -609,6 +726,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/api/upload":
                 name = urllib.parse.unquote(self.headers.get("X-Filename", ""))
+                attach_to = self.headers.get("X-Attach-To")
+                if attach_to:
+                    content = self._raw()
+                    rel = save_file(content, ext_for(content, ctype, name))
+                    role = self.headers.get("X-Role") or "page"
+                    if role == "payment":
+                        mark_paid(int(attach_to), rel)
+                    else:
+                        STORE.add_attachment(int(attach_to), rel, role, urllib.parse.unquote(self.headers.get("X-Note", "")) or None)
+                    return self._send(200, {"doc": STORE.get(int(attach_to))})
                 return self._send(200, import_file(self._raw(), ctype, name))
             raw = self._raw()
             data = json.loads(raw.decode("utf-8")) if raw else {}
@@ -628,7 +755,26 @@ class Handler(BaseHTTPRequestHandler):
                     STORE.set_items(doc_id, items)
                 return self._send(200, STORE.get(doc_id))
             if url.path == "/api/doc/delete":
-                rel = STORE.delete(int(data["id"]))
+                for rel in STORE.delete(int(data["id"])):
+                    try:
+                        os.remove(os.path.join(MEDIA_ROOT, rel))
+                    except OSError:
+                        pass
+                return self._send(200, {"ok": True})
+            if url.path == "/api/doc/paid":
+                doc_id = int(data["id"])
+                if data.get("from_doc"):  # an unmatched payment slip moved onto its document
+                    src = STORE.get(int(data["from_doc"]))
+                    mark_paid(doc_id, src.get("file"))
+                    STORE.update(src["id"], {"file": None})
+                    STORE.delete(src["id"])
+                elif data.get("paid") is False:
+                    STORE.update(doc_id, {"status": "open", "paid_date": None})
+                else:
+                    mark_paid(doc_id)
+                return self._send(200, STORE.get(doc_id))
+            if url.path == "/api/attachment/delete":
+                rel = STORE.delete_attachment(int(data["id"]))
                 if rel:
                     try:
                         os.remove(os.path.join(MEDIA_ROOT, rel))

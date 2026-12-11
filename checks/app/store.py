@@ -10,7 +10,9 @@ import json
 import sqlite3
 import threading
 
-KINDS = {"receipt": "Чек", "bill": "Счёт", "warranty": "Гарантия", "medical": "Медицина", "other": "Другое"}
+KINDS = {"receipt": "Чек", "bill": "Счёт", "document": "Бумага", "warranty": "Гарантия", "medical": "Медицина", "other": "Другое"}
+DOC_TYPES = ["Штраф", "Ришайон рехев", "Права", "Страховка", "Налоги", "Банк", "Договор", "Письмо", "Работа",
+             "Дети и школа", "Квартира", "Госучреждения", "Другое"]
 CATEGORIES = ["Продукты", "Аптека и уход", "Дом и техника", "Одежда и обувь", "Кафе и рестораны",
               "Транспорт и топливо", "Коммунальные", "Связь и интернет", "Медицина", "Дети",
               "Развлечения и подарки", "Другое"]
@@ -19,10 +21,12 @@ BILL_TYPES = ["Вода", "Электричество", "Арнона", "Газ"
 DOC_FIELDS = ["kind", "vendor", "vendor_he", "category", "doc_date", "total", "currency", "bill_type",
               "period_from", "period_to", "due_date", "consumption", "consumption_unit", "product",
               "warranty_until", "reimburse", "reimbursed", "person", "notes", "file", "file_hash",
-              "source", "source_ref", "raw", "created", "food_sent", "warranty_notified"]
+              "source", "source_ref", "raw", "created", "food_sent", "warranty_notified",
+              "title", "summary", "doc_type", "valid_until", "status", "ref_number", "paid_date", "reminded"]
 EDITABLE = {"kind", "vendor", "category", "doc_date", "total", "bill_type", "period_from", "period_to",
             "due_date", "consumption", "consumption_unit", "product", "warranty_until", "reimburse",
-            "reimbursed", "person", "notes"}
+            "reimbursed", "person", "notes", "title", "summary", "doc_type", "valid_until", "status", "ref_number",
+            "paid_date", "reminded"}
 
 
 class Store:
@@ -48,6 +52,13 @@ class Store:
                 CREATE INDEX IF NOT EXISTS items_doc ON items(doc_id);
                 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
             """)
+            dcols = {r[1] for r in conn.execute("PRAGMA table_info(docs)")}
+            for col in ("title TEXT", "summary TEXT", "doc_type TEXT", "valid_until TEXT", "status TEXT",
+                        "ref_number TEXT", "paid_date TEXT", "reminded TEXT"):
+                if col.split()[0] not in dcols:
+                    conn.execute(f"ALTER TABLE docs ADD COLUMN {col}")
+            conn.execute("""CREATE TABLE IF NOT EXISTS attachments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id INTEGER, file TEXT, role TEXT, note TEXT, created TEXT)""")
             cols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
             for col in ("food INTEGER", "tech INTEGER", "tech_dismissed INTEGER"):
                 if col.split()[0] not in cols:
@@ -154,15 +165,17 @@ class Store:
             conn.execute("DELETE FROM docs WHERE id=?", (doc_id,))
             conn.execute("DELETE FROM items WHERE doc_id=?", (doc_id,))
             conn.execute("DELETE FROM warranties WHERE doc_id=?", (doc_id,))
+            extra = [r["file"] for r in conn.execute("SELECT file FROM attachments WHERE doc_id=?", (doc_id,))]
+            conn.execute("DELETE FROM attachments WHERE doc_id=?", (doc_id,))
             if self.fts:
                 conn.execute("DELETE FROM search WHERE doc_id=?", (doc_id,))
-        return row["file"] if row else None
+        return ([row["file"]] if row and row["file"] else []) + extra
 
     def _index(self, conn, doc_id):
         if not self.fts:
             return
-        d = conn.execute("SELECT vendor, vendor_he, product, notes, bill_type, category, person FROM docs WHERE id=?",
-                         (doc_id,)).fetchone()
+        d = conn.execute("SELECT vendor, vendor_he, product, notes, bill_type, category, person, title, summary, doc_type, "
+                         "ref_number FROM docs WHERE id=?", (doc_id,)).fetchone()
         lines = conn.execute("SELECT name_he, name_ru FROM items WHERE doc_id=?", (doc_id,)).fetchall()
         body = " ".join(str(x) for x in list(d or []) + [v for r in lines for v in r] if x)
         conn.execute("DELETE FROM search WHERE doc_id=?", (doc_id,))
@@ -180,6 +193,8 @@ class Store:
                 "WHERE i.doc_id=? ORDER BY i.id", (doc_id,))]
             doc["warranties"] = [dict(r) for r in conn.execute(
                 "SELECT id, item_id, product, until FROM warranties WHERE doc_id=? ORDER BY until", (doc_id,))]
+            doc["attachments"] = [dict(r) for r in conn.execute(
+                "SELECT id, file, role, note, created FROM attachments WHERE doc_id=? ORDER BY id", (doc_id,))]
         doc.pop("raw", None)
         return doc
 
@@ -196,8 +211,38 @@ class Store:
                     return row["id"]
         return None
 
+    # ---------------- attachments ----------------
+    def add_attachment(self, doc_id, rel, role="other", note=None):
+        with self.lock, self.db() as conn:
+            return conn.execute("INSERT INTO attachments(doc_id, file, role, note, created) VALUES (?,?,?,?,?)",
+                                (doc_id, rel, role, note, datetime.datetime.now().isoformat(timespec="seconds"))).lastrowid
+
+    def attachment(self, att_id):
+        with self.db() as conn:
+            row = conn.execute("SELECT * FROM attachments WHERE id=?", (att_id,)).fetchone()
+        return dict(row) if row else None
+
+    def delete_attachment(self, att_id):
+        with self.lock, self.db() as conn:
+            row = conn.execute("SELECT file FROM attachments WHERE id=?", (att_id,)).fetchone()
+            conn.execute("DELETE FROM attachments WHERE id=?", (att_id,))
+        return row["file"] if row else None
+
+    def open_items(self):
+        """Documents and bills still to be paid or answered."""
+        with self.db() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, kind, title, vendor, doc_type, bill_type, due_date, total, ref_number, doc_date, reminded FROM docs "
+                "WHERE coalesce(status,'')='open' ORDER BY coalesce(due_date,'9999')")]
+
+    def valid_items(self):
+        with self.db() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, title, vendor, doc_type, valid_until, reminded FROM docs WHERE coalesce(valid_until,'')!='' "
+                "ORDER BY valid_until")]
+
     def list(self, q=None, kind=None, category=None, month=None, year=None, reimburse=None, limit=300,
-             date_from=None, date_to=None):
+             date_from=None, date_to=None, status=None):
         where, args = [], []
         matches = {}
         if q:
@@ -222,6 +267,9 @@ class Store:
         if reimburse:
             where.append("reimburse=?")
             args.append(reimburse)
+        if status:
+            where.append("coalesce(status,'')=?")
+            args.append(status)
         if date_from:
             where.append("doc_date>=?")
             args.append(date_from)
@@ -270,7 +318,7 @@ class Store:
         with self.db() as conn:
             cats = [dict(r) for r in conn.execute(
                 "SELECT coalesce(category,'Другое') AS category, round(sum(total),2) AS total, count(*) AS n FROM docs "
-                "WHERE doc_date>=? AND doc_date<? AND kind!='warranty' AND total IS NOT NULL "
+                "WHERE doc_date>=? AND doc_date<? AND (kind NOT IN ('warranty','document') OR (kind='document' AND status='paid')) AND total IS NOT NULL "
                 "GROUP BY 1 ORDER BY 2 DESC", (start, end))]
         return cats
 
@@ -288,7 +336,7 @@ class Store:
         with self.db() as conn:
             return [dict(r) for r in conn.execute(
                 "SELECT vendor, round(sum(total),2) AS total, count(*) AS n FROM docs WHERE doc_date>=? AND doc_date<? "
-                "AND total IS NOT NULL GROUP BY vendor ORDER BY 2 DESC LIMIT 15", (start, end))]
+                "AND total IS NOT NULL AND (kind NOT IN ('warranty','document') OR (kind='document' AND status='paid')) GROUP BY vendor ORDER BY 2 DESC LIMIT 15", (start, end))]
 
     def months(self, n=12):
         today = datetime.date.today().replace(day=1)
@@ -301,7 +349,7 @@ class Store:
                 y, m = y - 1, 12
         with self.db() as conn:
             rows = {r["m"]: r["t"] for r in conn.execute(
-                "SELECT substr(doc_date,1,7) AS m, round(sum(total),2) AS t FROM docs WHERE kind!='warranty' "
+                "SELECT substr(doc_date,1,7) AS m, round(sum(total),2) AS t FROM docs WHERE (kind NOT IN ('warranty','document') OR (kind='document' AND status='paid')) "
                 "AND total IS NOT NULL GROUP BY 1")}
         return [{"month": f, "total": rows.get(f, 0)} for f in reversed(firsts)]
 

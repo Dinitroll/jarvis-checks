@@ -13,30 +13,41 @@ import re
 import urllib.parse
 import urllib.request
 
-from store import BILL_TYPES, CATEGORIES
+from store import BILL_TYPES, CATEGORIES, DOC_TYPES
 
 log = logging.getLogger("reader")
 
-PROMPT = """Это документ из Израиля (чаще на иврите): кассовый чек, счёт за коммунальные услуги, гарантийный талон
-или медицинская квитанция. Распознай его. Ответь ТОЛЬКО JSON, без пояснений и без ```:
-{"kind": "receipt" | "bill" | "warranty" | "medical" | "other",
+PROMPT = """Это документ из Израиля (чаще на иврите): кассовый чек, счёт за коммунальные услуги, гарантийный талон,
+медицинская квитанция, подтверждение оплаты или любая другая бумага (штраф, письмо, ришайон рехев, страховка, договор…).
+Распознай его. Ответь ТОЛЬКО JSON, без пояснений и без ```:
+{"kind": "receipt" | "bill" | "document" | "payment" | "warranty" | "medical" | "other",
  "vendor": "магазин или организация по-русски: известные сети по-русски (Ошер Ад, Шуферсаль, Рами Леви, Супер-Фарм, KSP, Ивори…), иначе транслитерацией; для коммунальных — название и в скобках что это, например «Мей Ришон (вода)»",
  "vendor_he": "название как на документе",
  "category": одна из CATS,
  "date": "YYYY-MM-DD — дата покупки или выставления счёта",
  "total": итог к оплате числом,
  "bill": null или {"type": одна из BILLS, "period_from": "YYYY-MM-DD", "period_to": "YYYY-MM-DD", "due_date": "YYYY-MM-DD",
-          "consumption": расход числом или null, "unit": "м³" | "кВт·ч" | null},
+          "consumption": расход числом или null, "unit": "м³" | "кВт·ч" | null,
+          "autopay": true если оплата спишется сама (הוראת קבע, חיוב בכרטיס אשראי)},
  "warranty": null или {"product": "что за вещь по-русски", "months": срок гарантии в месяцах},
  "medical": null или {"provider": "клиника, аптека, врач", "person": "на кого (имя как на документе) или null",
           "reimbursable": true если это стоит подать на возврат в купат холим или страховку},
+ "document": null или {"type": одна из DOCTYPES, "title": "коротко по-русски: «Штраф за парковку», «Ришайон рехев Mazda 3»",
+          "summary": "3–6 предложений по-русски простыми словами: что это за бумага, от кого, о чём, что нужно сделать, до какого числа, сколько платить и что будет, если не сделать",
+          "issuer": "кто выдал (по-русски с ивритом в скобках)", "due_date": "YYYY-MM-DD — до когда оплатить/ответить/сделать, или null",
+          "valid_until": "YYYY-MM-DD — до когда действует (права, ришайон рехев, страховка, паспорт), или null",
+          "amount": сумма к оплате или null, "ref": "номер штрафа/дела/счёта/полиса для сверки с оплатой или null",
+          "action_needed": true если нужно что-то оплатить или сделать},
+ "payment": null или {"paid_to": "кому заплатили", "ref": "номер штрафа/счёта, за который оплата", "amount": сумма, "date": "YYYY-MM-DD"},
  "items": [["строка на иврите", "коротко по-русски в именительном падеже", количество, сумма строки, 1 если это еда или напиток, иначе 0, 1 если это техника или вещь, на которую обычно дают гарантию (бытовая техника, электроника, инструмент, мебель), иначе 0], ...]}
-Правила: kind=bill для воды, электричества, арноны, газа, интернета, связи, ваад байта. kind=medical для врачей,
+Правила: kind=payment — подтверждение оплаты (אישור תשלום, קבלה על תשלום) штрафа, счёта или налога, а не покупка в магазине.
+kind=document — штраф (דו"ח), письмо, уведомление, ришайон рехев (רישיון רכב), права, страховка, договор, налоги, банк, школа и любые бумаги,
+которые не чек и не коммунальный счёт. Номера удостоверений личности и банковских счетов в summary не переписывай. kind=bill для воды, электричества, арноны, газа, интернета, связи, ваад байта. kind=medical для врачей,
 анализов, лекарств по рецепту, стоматолога, очков, если документ про лечение. Обычный чек магазина техники — receipt,
 но если на нём указан срок гарантии (אחריות), заполни warranty. Весовой товар: количество = вес в кг.
 Не включай в items пакеты, залог за бутылки, отдельные строки скидок (вычти скидку из суммы строки), итоги и оплату.
 Для счетов items можно не заполнять. Бренды пиши как звучат (שוופס — Швепс), не подменяй."""
-PROMPT = PROMPT.replace("CATS", json.dumps(CATEGORIES, ensure_ascii=False)).replace(
+PROMPT = PROMPT.replace("DOCTYPES", json.dumps(DOC_TYPES, ensure_ascii=False)).replace("CATS", json.dumps(CATEGORIES, ensure_ascii=False)).replace(
     "BILLS", json.dumps(BILL_TYPES, ensure_ascii=False))
 
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
@@ -228,17 +239,20 @@ def normalize(data):
         elif isinstance(it, dict):
             items.append({"he": it.get("he") or it.get("name"), "ru": it.get("ru"), "qty": to_float(it.get("qty")),
                           "price": to_float(it.get("price")), "food": it.get("food"), "tech": it.get("tech")})
-    kind = data.get("kind") if data.get("kind") in ("receipt", "bill", "warranty", "medical", "other") else "other"
+    kind = data.get("kind") if data.get("kind") in ("receipt", "bill", "document", "payment", "warranty", "medical", "other") else "other"
     category = data.get("category") if data.get("category") in CATEGORIES else None
     bill = data.get("bill") if isinstance(data.get("bill"), dict) else None
     if kind == "bill" and not category:
         category = "Связь и интернет" if bill and bill.get("type") == "Интернет и связь" else "Коммунальные"
     if kind == "medical" and not category:
         category = "Медицина"
+    document = data.get("document") if isinstance(data.get("document"), dict) else None
+    payment = data.get("payment") if isinstance(data.get("payment"), dict) else None
     return {"kind": kind, "vendor": (data.get("vendor") or "").strip(), "vendor_he": (data.get("vendor_he") or "").strip(),
             "category": category or "Другое", "date": iso_date(data.get("date")), "total": to_float(data.get("total")),
             "bill": bill, "warranty": data.get("warranty") if isinstance(data.get("warranty"), dict) else None,
-            "medical": data.get("medical") if isinstance(data.get("medical"), dict) else None, "items": items}
+            "medical": data.get("medical") if isinstance(data.get("medical"), dict) else None, "items": items,
+            "document": document, "payment": payment}
 
 
 def add_months(date_iso, months):
