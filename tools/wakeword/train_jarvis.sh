@@ -3,6 +3,7 @@
 # Usage in a Colab cell:  !wget -qO train.sh <raw url> && bash train.sh
 # Re-running continues where it stopped (finished steps are skipped).
 set -e
+trap 'echo "!!! ОШИБКА: скрипт остановился на строке $LINENO"' ERR
 W=/content/ww; mkdir -p $W; cd $W
 NAME=dzharvis
 log() { echo; echo "=================== $* ==================="; }
@@ -77,23 +78,27 @@ touch .rir_ok; fi
 log "3/8 Фоновые шумы (AudioSet)"
 if [ ! -f .bg_ok ]; then
   mkdir -p audioset bg16k
-  for t in bal_train09 bal_train08; do
-    [ -f audioset/$t.tar ] || wget -q -O audioset/$t.tar https://huggingface.co/datasets/agkphysics/AudioSet/resolve/main/data/$t.tar
-    tar -xf audioset/$t.tar -C audioset
+  # AudioSet на HF теперь в parquet (раньше были .tar)
+  for t in 08 09; do
+    [ -f audioset/$t.parquet ] || wget -q -O audioset/$t.parquet https://huggingface.co/datasets/agkphysics/AudioSet/resolve/main/data/bal_train/$t.parquet
   done
 python - <<'PY'
-import os, glob, numpy as np, soundfile as sf
+import os, io, glob, soundfile as sf, pyarrow.parquet as pq
 from scipy.signal import resample_poly
-n = 0
-for p in glob.glob("audioset/**/*.flac", recursive=True):
-    try:
-        a, sr = sf.read(p, dtype="float32")
-        if a.ndim > 1: a = a.mean(1)
-        if sr != 16000: a = resample_poly(a, 16000, sr)
-        sf.write(os.path.join("bg16k", os.path.basename(p)[:-5] + ".wav"), a, 16000, subtype="PCM_16"); n += 1
-    except Exception as e:
-        pass
-print("фон:", n)
+n = bad = 0
+for f in sorted(glob.glob("audioset/*.parquet")):
+    pf = pq.ParquetFile(f)
+    for batch in pf.iter_batches(batch_size=64, columns=["video_id", "audio"]):
+        for vid, au in zip(batch.column("video_id").to_pylist(), batch.column("audio").to_pylist()):
+            try:
+                a, sr = sf.read(io.BytesIO(au["bytes"]), dtype="float32")
+                if a.ndim > 1: a = a.mean(1)
+                if sr != 16000: a = resample_poly(a, 16000, sr)
+                sf.write(os.path.join("bg16k", f"{vid}.wav"), a, 16000, subtype="PCM_16"); n += 1
+            except Exception:
+                bad += 1
+print("фон:", n, "ошибок:", bad)
+if n < 100: raise SystemExit("слишком мало фоновых файлов")
 PY
   rm -rf audioset; touch .bg_ok
 fi
