@@ -172,7 +172,8 @@ TRAIN="python openwakeword/openwakeword/train.py --training_config dzharvis.yaml
 log "7/8 Синтез голосов, аугментация и обучение (самая долгая часть)"
 [ -f .gen_ok ] || { $TRAIN --generate_clips && touch .gen_ok; }
 [ -f .aug_ok ] || { $TRAIN --augment_clips && touch .aug_ok; }
-[ -f out/$NAME.onnx ] || $TRAIN --train_model
+# train.py also tries its own onnx_tf conversion at the end and fails; the .onnx is already saved by then
+[ -f out/$NAME.onnx ] || $TRAIN --train_model || [ -f out/$NAME.onnx ]
 
 log "8/8 Перевод в .tflite"
 python - <<'PY'
