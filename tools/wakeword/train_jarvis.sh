@@ -60,6 +60,24 @@ class generator:
         p = {"white": 0, "pink": -0.5, "brown": -1, "blue": 0.5, "violet": 1}.get(color, 0)
         return np.fft.irfft(f * k ** p, n)
 PY2
+# новый torchaudio убрал set_audio_backend и грузит файлы через torchcodec:
+# подменяем info/load на soundfile для всех python-процессов (sitecustomize из shim)
+cat > shim/sitecustomize.py <<'PY'
+try:
+    import types, numpy as np, soundfile as sf, torch, torchaudio
+    def _info(p, *a, **k):
+        i = sf.info(str(p))
+        return types.SimpleNamespace(num_frames=i.frames, sample_rate=i.samplerate,
+                                     num_channels=i.channels, bits_per_sample=16, encoding="PCM_S")
+    def _load(p, frame_offset=0, num_frames=-1, *a, **k):
+        d, sr = sf.read(str(p), start=int(frame_offset), frames=int(num_frames), dtype="float32", always_2d=True)
+        return torch.from_numpy(np.ascontiguousarray(d.T)), sr
+    torchaudio.info = _info
+    torchaudio.load = _load
+    torchaudio.set_audio_backend = lambda *a, **k: None
+except Exception as e:
+    print("sitecustomize: torchaudio patch skipped:", e)
+PY
 # piper_train лежит в корне репо psg и не ставится pip-ом
 export PYTHONPATH=$W/shim:$W/psg:$PYTHONPATH
 
