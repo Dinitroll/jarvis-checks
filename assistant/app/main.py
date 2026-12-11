@@ -145,7 +145,7 @@ def write_shared():
 
 def ingress_url():
     slug = os.environ.get("APP_SLUG") or socket.gethostname().replace("-", "_", 1)
-    return f"/hassio/ingress/{slug}"
+    return f"/{slug}"  # the sidebar panel: opens the app inside HA (the /hassio/ingress/ path does not on iPhone)
 
 
 def need_ha():
