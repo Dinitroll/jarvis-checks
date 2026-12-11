@@ -60,7 +60,8 @@ class generator:
         p = {"white": 0, "pink": -0.5, "brown": -1, "blue": 0.5, "violet": 1}.get(color, 0)
         return np.fft.irfft(f * k ** p, n)
 PY2
-export PYTHONPATH=$W/shim:$PYTHONPATH
+# piper_train лежит в корне репо psg и не ставится pip-ом
+export PYTHONPATH=$W/shim:$W/psg:$PYTHONPATH
 
 log "2/8 Импульсные отклики комнат"
 if [ ! -f .rir_ok ]; then
