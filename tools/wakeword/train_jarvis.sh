@@ -5,7 +5,10 @@
 set -e
 trap 'echo "!!! ОШИБКА: скрипт остановился на строке $LINENO"' ERR
 W=/content/ww; mkdir -p $W; cd $W
-NAME=dzharvis
+# BIG=1: second, larger model "dzharvis2" (more Russian voices, Russian look-alike negatives, longer training)
+if [ "$BIG" = "1" ]; then NAME=dzharvis2; NRU=6000; NRUT=800; NNEG=4000; NS=20000; NSV=3000; STEPS=60000; AUG=2
+else NAME=dzharvis; NRU=1600; NRUT=300; NNEG=0; NS=12000; NSV=2000; STEPS=40000; AUG=1; fi
+export NAME NRU NRUT NNEG NS NSV STEPS AUG
 log() { echo; echo "=================== $* ==================="; }
 
 log "1/8 Установка библиотек"
@@ -127,74 +130,84 @@ wget -q -c https://huggingface.co/datasets/davidscripka/openwakeword_features/re
 wget -q -c https://huggingface.co/datasets/davidscripka/openwakeword_features/resolve/main/validation_set_features.npy
 
 log "5/8 Русские голоса говорят «Джарвис»"
-if [ ! -f .ru_ok ]; then
-  mkdir -p voices out/$NAME/positive_train out/$NAME/positive_test
+if [ ! -f .ru_${NAME}_ok ]; then
+  mkdir -p voices out/$NAME/positive_train out/$NAME/positive_test out/$NAME/negative_train
   for v in denis/medium/ru_RU-denis-medium dmitri/medium/ru_RU-dmitri-medium irina/medium/ru_RU-irina-medium ruslan/medium/ru_RU-ruslan-medium; do
     b=$(basename $v)
     wget -q -c -O voices/$b.onnx "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/$v.onnx?download=true"
     wget -q -c -O voices/$b.onnx.json "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/$v.onnx.json?download=true"
   done
 python - <<'PY'
-import glob, uuid, sys
+import glob, uuid, sys, os
 sys.path.insert(0, "/content/ww/shim")
+N = os.environ["NAME"]
 from piper_sample_generator.__main__ import generate_samples_onnx
 from generate_samples import to16k
 voices = sorted(glob.glob("voices/*.onnx"))
 texts = ["Джарвис.", "Джарвис!", "Джарвис?", "Джарвис,", "Эй, Джарвис."]
-for d, n in (("out/dzharvis/positive_train", 1600), ("out/dzharvis/positive_test", 300)):
+jobs = [(f"out/{N}/positive_train", int(os.environ["NRU"]), texts), (f"out/{N}/positive_test", int(os.environ["NRUT"]), texts)]
+if int(os.environ["NNEG"]):  # Russian words that sound close, so it learns NOT to wake on them
+    neg = ["Дарвин.", "Джаз.", "Жарко.", "Харви.", "Марвин.", "Джинсы.", "Джордж.", "Сервис.", "Чарльз.", "Жора.", "Давай.", "Жарь.",
+           "Джек.", "Травись.", "Арбуз.", "Джорджия.", "Ярвис.", "Жарвис нет.", "Джарвиса.", "Джарвису.", "Дарвиш.", "Барбос.", "Джокер."]
+    neg = [t for t in neg if not t.startswith(("Ярвис", "Жарвис", "Джарвиса", "Джарвису"))]
+    jobs.append((f"out/{N}/negative_train", int(os.environ["NNEG"]), neg))
+for d, n, texts in jobs:
     generate_samples_onnx(texts, d, model=voices, max_samples=n,
                           length_scales=(0.8, 0.9, 1.0, 1.1, 1.25), noise_scales=(0.5, 0.667, 0.8), noise_scale_ws=(0.6, 0.8, 1.0),
                           file_names=[uuid.uuid4().hex + ".wav" for _ in range(n)])
     to16k(d)
 print("готово")
 PY
-touch .ru_ok; fi
+touch .ru_${NAME}_ok; fi
 
 log "6/8 Настройки обучения"
 python - <<'PY'
-import yaml
+import yaml, os
+N = os.environ["NAME"]
 c = yaml.safe_load(open("openwakeword/examples/custom_model.yml"))
 c.update({
-  "model_name": "dzharvis", "target_phrase": ["jarvis"],
+  "model_name": N, "target_phrase": ["jarvis"],
   "custom_negative_phrases": ["jar", "service", "harvest", "travis", "jervis", "carvis", "marvis", "garbage", "java", "nervous"],
-  "n_samples": 12000, "n_samples_val": 2000, "tts_batch_size": 50, "augmentation_rounds": 1,
+  "n_samples": int(os.environ["NS"]), "n_samples_val": int(os.environ["NSV"]), "tts_batch_size": 50,
+  "augmentation_rounds": int(os.environ["AUG"]),
   "piper_sample_generator_path": "/content/ww/shim", "output_dir": "./out",
   "rir_paths": ["./mit_rirs"], "background_paths": ["./bg16k"], "background_paths_duplication_rate": [1],
   "false_positive_validation_data_path": "validation_set_features.npy",
   "feature_data_files": {"ACAV100M_sample": "openwakeword_features_ACAV100M_2000_hrs_16bit.npy"},
-  "steps": 40000, "target_accuracy": 0.7, "target_recall": 0.5, "target_false_positives_per_hour": 0.2,
+  "steps": int(os.environ["STEPS"]), "target_accuracy": 0.7, "target_recall": 0.5, "target_false_positives_per_hour": 0.2,
 })
-yaml.safe_dump(c, open("dzharvis.yaml", "w"), allow_unicode=True)
+yaml.safe_dump(c, open(N + ".yaml", "w"), allow_unicode=True)
 print(c["target_phrase"], c["n_samples"], c["steps"])
 PY
 
-TRAIN="python openwakeword/openwakeword/train.py --training_config dzharvis.yaml"
+TRAIN="python openwakeword/openwakeword/train.py --training_config $NAME.yaml"
 log "7/8 Синтез голосов, аугментация и обучение (самая долгая часть)"
-[ -f .gen_ok ] || { $TRAIN --generate_clips && touch .gen_ok; }
-[ -f .aug_ok ] || { $TRAIN --augment_clips && touch .aug_ok; }
+[ -f .gen_${NAME}_ok ] || { $TRAIN --generate_clips && touch .gen_${NAME}_ok; }
+[ -f .aug_${NAME}_ok ] || { $TRAIN --augment_clips && touch .aug_${NAME}_ok; }
 # train.py also tries its own onnx_tf conversion at the end and fails; the .onnx is already saved by then
 [ -f out/$NAME.onnx ] || $TRAIN --train_model || [ -f out/$NAME.onnx ]
 
 log "8/8 Перевод в .tflite"
 python - <<'PY'
 import subprocess, glob, shutil, os
+N = os.environ["NAME"]
 import onnx
-inp = onnx.load("out/dzharvis.onnx").graph.input[0].name
-shutil.rmtree("tfl", ignore_errors=True)
+inp = onnx.load(f"out/{N}.onnx").graph.input[0].name
+shutil.rmtree("tfl_"+N, ignore_errors=True)
 # -kat keeps the input [1, 16, 96] as openWakeWord feeds it (otherwise onnx2tf makes it [1, 96, 16])
-subprocess.run(["onnx2tf", "-i", "out/dzharvis.onnx", "-o", "tfl", "-nuo", "-osd", "-kat", inp], check=False)
-cand = sorted(glob.glob("tfl/*float32.tflite")) or sorted(glob.glob("tfl/*.tflite"))
+subprocess.run(["onnx2tf", "-i", f"out/{N}.onnx", "-o", "tfl_"+N, "-nuo", "-osd", "-kat", inp], check=False)
+cand = sorted(glob.glob("tfl_"+N+"/*float32.tflite")) or sorted(glob.glob("tfl_"+N+"/*.tflite"))
 if cand:
-    shutil.copy(cand[0], "out/dzharvis.tflite")
+    shutil.copy(cand[0], f"out/{N}.tflite")
     import numpy as np, onnxruntime as ort
     from ai_edge_litert.interpreter import Interpreter
     x = np.random.rand(1, 16, 96).astype(np.float32)
-    a = ort.InferenceSession("out/dzharvis.onnx").run(None, {ort.InferenceSession("out/dzharvis.onnx").get_inputs()[0].name: x})[0]
-    it = Interpreter(model_path="out/dzharvis.tflite"); it.allocate_tensors()
+    a = ort.InferenceSession(f"out/{N}.onnx").run(None, {ort.InferenceSession(f"out/{N}.onnx").get_inputs()[0].name: x})[0]
+    it = Interpreter(model_path=f"out/{N}.tflite"); it.allocate_tensors()
     print("ВХОД tflite:", it.get_input_details()[0]["shape"])
     it.set_tensor(it.get_input_details()[0]["index"], x); it.invoke()
     b = it.get_tensor(it.get_output_details()[0]["index"])
     print("ПРОВЕРКА onnx vs tflite:", float(a.ravel()[0]), float(b.ravel()[0]))
 print("ФАЙЛЫ:", os.listdir("out"))
 PY
-log "ГОТОВО: /content/ww/out/dzharvis.tflite"
+log "ГОТОВО: /content/ww/out/$NAME.tflite"
