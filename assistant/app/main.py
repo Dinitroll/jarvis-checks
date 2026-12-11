@@ -694,12 +694,19 @@ def install_avatar():
 
 
 def check_avatar():
-    for base in ("http://homeassistant:8123", "https://homeassistant:8123"):
+    errors = []
+    for base in ("http://homeassistant:8123", "http://172.30.32.1:8123", "https://homeassistant:8123"):
         try:
-            with urllib.request.urlopen(base + AVATAR_LOCAL, timeout=5) as resp:  # noqa: S310
-                return resp.status == 200
-        except Exception:  # pylint: disable=broad-except
-            continue
+            import ssl  # pylint: disable=import-outside-toplevel
+            ctx = ssl._create_unverified_context() if base.startswith("https") else None  # noqa: S323
+            with urllib.request.urlopen(base + AVATAR_LOCAL, timeout=5, context=ctx) as resp:  # noqa: S310
+                if resp.status == 200:
+                    _state["avatar_error"] = ""
+                    return True
+        except Exception as exc:  # pylint: disable=broad-except
+            errors.append(f"{base}: {exc}")
+    _state["avatar_error"] = "; ".join(errors)
+    log.info("avatar check: %s", _state["avatar_error"])
     return False
 
 
@@ -780,7 +787,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/status":
                 sts = states()
                 smart = smart_ai_entity(sts)
-                return self._send(200, {"avatar_ok": _state.get("avatar_ok"), "smart": smart,
+                return self._send(200, {"avatar_ok": _state.get("avatar_ok"), "avatar_error": _state.get("avatar_error"),
+                                        "www": os.path.exists(os.path.join(CONFIG_ROOT, "www", "jarvis", "avatar.jpg")), "smart": smart,
                                         "smart_ok": smart != plain_ai_entity(sts), "plain": plain_ai_entity(sts),
                                         "quiet": quiet_now(), "last": _state["last"], "sent": meta()})
             if path == "/api/history":
@@ -807,6 +815,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/think":
                 return self._send(200, think(body.get("task") or "", body.get("context") or "", body.get("send_links"),
                                              body.get("user_id")))
+            if path == "/api/avatar/check":
+                install_avatar()
+                return self._send(200, {"ok": _state["avatar_ok"], "error": _state.get("avatar_error")})
             if path == "/api/where":
                 where = whereabouts(body.get("user_id"))
                 return self._send(200, {"where": where, "text": place_text(get_settings(), where)})
