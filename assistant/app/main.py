@@ -51,7 +51,7 @@ DEFAULT_SETTINGS = {
     },
     "voice": {"tts": "", "speaker": "", "volume": 0.5, "quiet_from": "22:30", "quiet_to": "07:00"},
     "notify": {"phones": [], "avatar": True},
-    "smart": {"entity": "", "send_links": True, "home": ""},
+    "smart": {"entity": "", "send_links": True, "home": "", "avoid": "Wolt", "prefer": ""},
     "weather": "",
 }
 DAY_NAMES = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
@@ -491,13 +491,16 @@ THINK_PROMPT = """Ты — «мозг» голосового помощника 
 заказ еды, ресторан и бронь столика, такси, билеты на самолёт, гостиницы, отпуск, концерты и стендап,
 сравнение цен, сложные вопросы.
 
+Сервисы, которыми семья НЕ пользуется — не предлагай их и не давай на них ссылки: {avoid}.
+Сервисы, которые семья предпочитает: {prefer}.
+
 Задача: {task}
 Что уже обсудили с семьёй: {context}
 
 Как работать:
 - ищи в интернете и открывай страницы; цены, меню, адреса и время работы — только из найденного, не выдумывай;
 - для заказов и брони ты НЕ заказываешь и НЕ платишь сам: найди варианты и дай прямые ссылки, где семья
-  сама подтвердит и оплатит (страница ресторана в Wolt, 10bis, Mishloha или на сайте ресторана; Ontopo или Tabit
+  сама подтвердит и оплатит (сайт или приложение ресторана, Mishloha, 10bis, телефон; Ontopo или Tabit
   для столиков; Gett или Yango для такси; Booking, сайты авиакомпаний, Kiwi, Skyscanner, Eventim, Leaan для билетов);
 - если для решения не хватает данных (город, дата, сколько человек, бюджет, какие роллы) — дай 2–4 варианта
   и сформулируй один короткий вопрос;
@@ -526,7 +529,8 @@ def think(task, context="", send_links=None):
     settings = get_settings()
     entity = smart_ai_entity()
     now = datetime.datetime.now()
-    prompt = THINK_PROMPT.format(home=home_place(settings), now=f"{DAY_NAMES[now.weekday()]} {now:%d.%m.%Y %H:%M}", task=task,
+    prompt = THINK_PROMPT.format(home=home_place(settings), avoid=settings["smart"].get("avoid") or "нет",
+                                 prefer=settings["smart"].get("prefer") or "любые", now=f"{DAY_NAMES[now.weekday()]} {now:%d.%m.%Y %H:%M}", task=task,
                                  context=context or "ничего")
     started = time.time()
     raw = generate(entity, "jarvis think", prompt, timeout=280)
@@ -558,6 +562,9 @@ def jarvis_action(action, data):
             return run_briefing(force_voice=True)
         facts = collect(get_settings()["briefing"]["parts"])
         return {"text": compose_briefing(facts)}
+    if action == "say":
+        res = speak(data.get("message") or "", force=str(data.get("force")).lower() in ("true", "1"))
+        return {"result": res, "hint": "ok — сказал на колонке; иначе объясни причину"}
     if action == "settings":
         return get_settings()
     return {"error": f"неизвестное действие {action}"}

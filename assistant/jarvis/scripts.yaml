@@ -68,3 +68,40 @@ dzharvis_dela:
       result: '{{ wait.trigger.event.data.result if wait.trigger else {''error'': ''приложение Джарвис не ответило''} }}'
   - stop: ok
     response_variable: result
+dzharvis_skazhi:
+  alias: 'Джарвис: сказать вслух на колонке'
+  icon: mdi:speaker-message
+  mode: queued
+  description: 'Сказать фразу вслух на домашней колонке: объявление, напоминание, «скажи, что ужин готов». message — текст по-русски, как его надо произнести. force=true — даже в тихие часы (только если
+    об этом прямо попросили).'
+  fields:
+    message:
+      name: Текст
+      required: true
+      selector:
+        text: {}
+    force:
+      name: Даже в тихие часы
+      selector:
+        boolean: {}
+  sequence:
+  - variables:
+      rid: '{{ context.id }}'
+  - event: jarvis_request
+    event_data:
+      action: say
+      message: '{{ message }}'
+      force: '{{ force | default(false) }}'
+      request_id: '{{ rid }}'
+  - wait_for_trigger:
+    - trigger: event
+      event_type: jarvis_response
+      event_data:
+        request_id: '{{ rid }}'
+    timeout:
+      seconds: 60
+    continue_on_timeout: true
+  - variables:
+      result: '{{ wait.trigger.event.data.result if wait.trigger else {''error'': ''приложение Джарвис не ответило''} }}'
+  - stop: ok
+    response_variable: result
