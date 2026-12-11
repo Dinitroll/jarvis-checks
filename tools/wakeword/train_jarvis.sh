@@ -178,7 +178,11 @@ log "7/8 Синтез голосов, аугментация и обучение
 log "8/8 Перевод в .tflite"
 python - <<'PY'
 import subprocess, glob, shutil, os
-subprocess.run(["onnx2tf", "-i", "out/dzharvis.onnx", "-o", "tfl", "-nuo", "-osd"], check=False)
+import onnx
+inp = onnx.load("out/dzharvis.onnx").graph.input[0].name
+shutil.rmtree("tfl", ignore_errors=True)
+# -kat keeps the input [1, 16, 96] as openWakeWord feeds it (otherwise onnx2tf makes it [1, 96, 16])
+subprocess.run(["onnx2tf", "-i", "out/dzharvis.onnx", "-o", "tfl", "-nuo", "-osd", "-kat", inp], check=False)
 cand = sorted(glob.glob("tfl/*float32.tflite")) or sorted(glob.glob("tfl/*.tflite"))
 if cand:
     shutil.copy(cand[0], "out/dzharvis.tflite")
@@ -187,6 +191,7 @@ if cand:
     x = np.random.rand(1, 16, 96).astype(np.float32)
     a = ort.InferenceSession("out/dzharvis.onnx").run(None, {ort.InferenceSession("out/dzharvis.onnx").get_inputs()[0].name: x})[0]
     it = Interpreter(model_path="out/dzharvis.tflite"); it.allocate_tensors()
+    print("ВХОД tflite:", it.get_input_details()[0]["shape"])
     it.set_tensor(it.get_input_details()[0]["index"], x); it.invoke()
     b = it.get_tensor(it.get_output_details()[0]["index"])
     print("ПРОВЕРКА onnx vs tflite:", float(a.ravel()[0]), float(b.ravel()[0]))
