@@ -208,12 +208,9 @@ class Core:
 
     def sync_pipeline_voice(self):
         """The pipeline stores its own voice, which wins over the integration's: keep it equal to ElevenLabs' choice."""
-        entry = self.voice_entry()
-        found = next((e for e in self.entries("elevenlabs") if e["entry_id"] == entry), None)
-        voice = ((found or {}).get("options") or {}).get("voice")
-        if not voice:
-            entry_data = self.ha.request({"type": "config_entries/get_single", "entry_id": entry}) if entry else {}
-            voice = ((entry_data.get("config_entry") or {}).get("options") or {}).get("voice")
+        step = self.flow_start("voice")  # the options flow shows the saved voice; read it and close
+        voice = next((f["value"] for f in step.get("fields", []) if f["name"] == "voice"), None)
+        self.flow_abort(step.get("flow_id"))
         pipe = self.pipeline()
         if voice and pipe and pipe.get("tts_voice") != voice:
             keys = ("conversation_engine", "conversation_language", "language", "name", "stt_engine", "stt_language",
