@@ -231,3 +231,22 @@ class Core:
         if len(data) < 500:
             raise RuntimeError("озвучка пустая")
         return data, ctype
+
+    # ------------------------------------------------------- prompt patch
+    def prompt_replace(self, old, new):
+        """Replace one exact piece of the agent's instructions, keeping every other setting."""
+        step = self.flow_start("brain")
+        if step.get("type") != "form":
+            raise RuntimeError("форма агента не открылась")
+        data = {f["name"]: f["value"] for f in step["fields"] if f["value"] is not None}
+        prompt = data.get("prompt") or ""
+        if prompt.count(old) != 1:
+            self.flow_abort(step["flow_id"])
+            raise RuntimeError(f"фрагмент найден {prompt.count(old)} раз, нужен ровно 1")
+        data["prompt"] = prompt.replace(old, new)
+        step = self.flow_step(step["flow_id"], data)
+        while step.get("type") == "form":  # later forms: keep their current values
+            step = self.flow_step(step["flow_id"], {f["name"]: f["value"] for f in step["fields"] if f["value"] is not None})
+        if step.get("type") != "done":
+            raise RuntimeError(f"не сохранилось: {step}")
+        return {"ok": True}

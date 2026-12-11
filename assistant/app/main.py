@@ -947,6 +947,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/core/preview":
                     data, ctype = CORE.preview(body.get("voice"), body.get("model"), body.get("text"))
                     return self._send(200, data, ctype)
+                if path == "/api/core/prompt/replace":
+                    return self._send(200, CORE.prompt_replace(body.get("old") or "", body.get("new") or ""))
                 if path == "/api/core/flow/abort":
                     return self._send(200, CORE.flow_abort(body.get("flow_id")))
             if path == "/api/history/clear":
