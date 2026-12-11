@@ -54,11 +54,22 @@ def ai_task_entity():
     if entity:
         return entity
     states = HA.request({"type": "get_states"})
-    entity = next((st["entity_id"] for st in states
-                   if st["entity_id"].startswith("ai_task.") and st["state"] != "unavailable"), None)
+    ids = sorted(st["entity_id"] for st in states
+                 if st["entity_id"].startswith("ai_task.") and st["state"] != "unavailable")
+    smart = set(jarvis_shared().get("smart_entities") or ["ai_task.dzharvis_dumaet"])
+    entity = ([e for e in ids if e not in smart] or ids or [None])[0]
     if not entity:
         raise RuntimeError("в Home Assistant нет ИИ-задач (AI Task) — добавь её в интеграции Anthropic")
     return entity
+
+
+def jarvis_shared():
+    """Settings the «Джарвис» app shares with the other apps (avatar for notifications etc.)."""
+    try:
+        with open(os.path.join(MEDIA_ROOT, "jarvis", "shared.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
 
 
 def need_ha():
@@ -278,8 +289,10 @@ def notify(message, title="Чеки"):
         return
     for target in [s for s in services if s.startswith("mobile_app_")]:
         try:
-            HA.call_service("notify", target, {"title": title, "message": message,
-                                               "data": {"url": ingress_url(), "clickAction": ingress_url()}})
+            extra = {"url": ingress_url(), "clickAction": ingress_url(), "group": "jarvis-checks"}
+            if jarvis_shared().get("avatar_url"):
+                extra["image"] = jarvis_shared()["avatar_url"]
+            HA.call_service("notify", target, {"title": title, "message": message, "data": extra})
         except Exception as exc:  # pylint: disable=broad-except
             log.warning("notify %s: %s", target, exc)
 
@@ -545,6 +558,17 @@ def jarvis_action(action, data):
         valid = [d for d in STORE.valid_items() if d["valid_until"] <= (datetime.date.today() + datetime.timedelta(days=60)).isoformat()]
         return {"docs": [doc_brief(d) for d in docs[:10]], "expiring_soon": valid,
                 "hint": "без query — всё, что ждёт оплаты или действия; summary — что в документе по-русски"}
+    if action == "briefing":
+        today = datetime.date.today()
+        week = (today + datetime.timedelta(days=7)).isoformat()
+        month = (today + datetime.timedelta(days=30)).isoformat()
+        due = [doc_brief(STORE.get(d["id"])) for d in STORE.open_items() if (d.get("due_date") or "9999") <= week]
+        later = len([d for d in STORE.open_items() if (d.get("due_date") or "9999") > week])
+        valid = [{"title": d["title"] or d["doc_type"], "valid_until": d["valid_until"]}
+                 for d in STORE.valid_items() if today.isoformat() <= d["valid_until"] <= month]
+        for d in due:
+            d.pop("summary", None)
+        return {"due_this_week": due, "open_later": later, "expiring_within_30_days": valid}
     if action == "paid":
         q = (data.get("query") or "").strip()
         cands = [d for d in STORE.open_items() if not q or q.lower() in f"{d.get('title')} {d.get('vendor')} {d.get('bill_type')} {d.get('doc_type')}".lower()]

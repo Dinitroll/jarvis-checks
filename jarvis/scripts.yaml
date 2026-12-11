@@ -177,3 +177,40 @@ cheki_vozvrat:
       result: "{{ wait.trigger.event.data.result if wait.trigger else {'error': 'приложение Чеки не ответило'} }}"
   - stop: ok
     response_variable: result
+cheki_bumagi:
+  alias: 'Чеки: бумаги, штрафы и сроки'
+  icon: mdi:folder-text
+  mode: parallel
+  description: 'Бумаги семьи: штрафы, письма, ришайон рехев, права, страховки, договоры, налоги, неоплаченные счета. Без query — что ждёт оплаты или действия и у чего скоро кончается срок («что нам надо
+    оплатить?», «есть неоплаченные штрафы?», «когда продлевать ришайон рехев?»). С query — найти бумагу и рассказать, что в ней (поле summary по-русски): «что было в письме из Битуах Леуми?», «до когда
+    страховка машины?». paid=true с query — отметить оплаченным («штраф за парковку оплатил»).'
+  fields:
+    query:
+      name: Что ищем
+      selector:
+        text: {}
+    paid:
+      name: Отметить оплаченным
+      selector:
+        boolean: {}
+  sequence:
+  - variables:
+      act: '{{ ''paid'' if paid | default(false) else ''papers'' }}'
+      rid: '{{ context.id }}'
+  - event: jarvis_checks_request
+    event_data:
+      action: '{{ act }}'
+      query: '{{ query | default('''') }}'
+      request_id: '{{ rid }}'
+  - wait_for_trigger:
+    - trigger: event
+      event_type: jarvis_checks_response
+      event_data:
+        request_id: '{{ rid }}'
+    timeout:
+      seconds: 25
+    continue_on_timeout: true
+  - variables:
+      result: '{{ wait.trigger.event.data.result if wait.trigger else {''error'': ''приложение Чеки не ответило''} }}'
+  - stop: ok
+    response_variable: result

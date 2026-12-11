@@ -1,0 +1,70 @@
+# Голосовые скрипты приложения «Джарвис». Вставь в scripts.yaml, перезагрузи скрипты
+# и открой их ассистенту (Голосовые помощники → Предоставить доступ).
+# Нужна ИИ-задача Anthropic с именем «Джарвис думает» (Sonnet + веб-поиск) — см. README.
+
+dzharvis_podumat:
+  alias: 'Джарвис: подумать и поискать в интернете'
+  icon: mdi:brain
+  mode: parallel
+  description: 'Передай сложную задачу умной модели с поиском в интернете. Для: заказать еду (суши, пиццу — найти где, показать меню и цены), забронировать столик, такси, билеты на самолёт, гостиницы, план
+    отпуска, билеты на стендап или концерт, сравнить цены, свежие новости, любой вопрос, где нужен интернет или долгое рассуждение. task — вся задача по-русски своими словами, с городом, датой, числом людей
+    и бюджетом, если известны. context — что уже выбрали в этом разговоре (ресторан, блюда, даты, ответы на прошлые вопросы). Ответ: say — произнеси; question — задай этот вопрос; если links_sent_to_phone
+    — скажи, что ссылки на телефоне. Никогда не говори, что заказ оформлен или оплачен: семья сама подтверждает и платит по ссылке. Ответ может идти до двух минут.'
+  fields:
+    task:
+      name: Задача
+      required: true
+      selector:
+        text:
+          multiline: true
+    context:
+      name: Что уже обсудили
+      selector:
+        text:
+          multiline: true
+  sequence:
+  - variables:
+      rid: '{{ context.id }}'
+  - event: jarvis_request
+    event_data:
+      action: think
+      task: '{{ task }}'
+      context: '{{ context | default('''') }}'
+      request_id: '{{ rid }}'
+  - wait_for_trigger:
+    - trigger: event
+      event_type: jarvis_response
+      event_data:
+        request_id: '{{ rid }}'
+    timeout:
+      seconds: 290
+    continue_on_timeout: true
+  - variables:
+      result: '{{ wait.trigger.event.data.result if wait.trigger else {''error'': ''Джарвис долго думал и не успел — попробуй сузить задачу''} }}'
+  - stop: ok
+    response_variable: result
+dzharvis_dela:
+  alias: 'Джарвис: что надо сделать'
+  icon: mdi:clipboard-check-outline
+  mode: parallel
+  description: 'Всё, что семье надо сделать сегодня и на этой неделе, из всех приложений сразу: меню на сегодня, что разморозить, что скоро испортится, сколько осталось в списке покупок, что оплатить (штрафы,
+    счета) и до какого числа, у каких документов кончается срок, события календаря. Для вопросов «что мне надо сделать?», «что у нас сегодня?», «есть дела?». Ответь коротко, пустое пропусти.'
+  sequence:
+  - variables:
+      rid: '{{ context.id }}'
+  - event: jarvis_request
+    event_data:
+      action: todo
+      request_id: '{{ rid }}'
+  - wait_for_trigger:
+    - trigger: event
+      event_type: jarvis_response
+      event_data:
+        request_id: '{{ rid }}'
+    timeout:
+      seconds: 60
+    continue_on_timeout: true
+  - variables:
+      result: '{{ wait.trigger.event.data.result if wait.trigger else {''error'': ''приложение Джарвис не ответило''} }}'
+  - stop: ok
+    response_variable: result

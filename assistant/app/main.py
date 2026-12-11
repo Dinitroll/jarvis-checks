@@ -1,0 +1,741 @@
+"""Джарвис — Home Assistant app: Jarvis's own settings, morning briefing, proactive hints
+and the "think hard" bridge to a smarter AI task with web search.
+
+Standard library only. Runs behind HA ingress; talks to HA over the Supervisor WebSocket.
+"""
+
+import copy
+import datetime
+import json
+import logging
+import os
+import re
+import socket
+import threading
+import time
+import urllib.parse
+import urllib.request
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from ha import HAClient
+
+os.environ.setdefault("TZ", "Asia/Jerusalem")
+time.tzset()
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("jarvis")
+
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
+MEDIA_ROOT = os.environ.get("MEDIA_DIR", "/media")
+CONFIG_ROOT = os.environ.get("HA_CONFIG_DIR", "/homeassistant")
+SHARED = os.path.join(MEDIA_ROOT, "jarvis", "shared.json")
+PORT = int(os.environ.get("PORT", "8099"))
+STATIC = os.path.join(os.path.dirname(__file__), "static")
+AVATAR_LOCAL = "/local/jarvis/avatar.jpg"
+
+HA = None
+_lock = threading.Lock()
+_waiters = {}
+_state = {"avatar_ok": None, "last": {}}
+
+DEFAULT_SETTINGS = {
+    "briefing": {
+        "enabled": True, "time": "07:30", "days": [0, 1, 2, 3, 4, 5, 6], "channels": ["push"],
+        "parts": {"weather": True, "menu": True, "defrost": True, "expiring": True, "papers": True,
+                  "calendar": True, "shopping": True},
+    },
+    "hints": {
+        "channels": ["push"],
+        "defrost": {"enabled": True, "time": "20:00"},
+        "expiring": {"enabled": True, "time": "18:00"},
+    },
+    "voice": {"tts": "", "speaker": "", "volume": 0.5, "quiet_from": "22:30", "quiet_to": "07:00"},
+    "notify": {"phones": [], "avatar": True},
+    "smart": {"entity": "", "send_links": True},
+    "weather": "",
+}
+DAY_NAMES = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
+MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
+          "ноября", "декабря"]
+
+
+# --------------------------------------------------------------------------
+# Settings and small storage
+# --------------------------------------------------------------------------
+
+def _merge(base, extra):
+    out = copy.deepcopy(base)
+    for key, value in (extra or {}).items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def _read_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def _write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def get_settings():
+    return _merge(DEFAULT_SETTINGS, _read_json(os.path.join(DATA_DIR, "settings.json"), {}))
+
+
+def save_settings(changes):
+    with _lock:
+        current = _read_json(os.path.join(DATA_DIR, "settings.json"), {})
+        _write_json(os.path.join(DATA_DIR, "settings.json"), _merge(current, changes))
+    write_shared()
+    return get_settings()
+
+
+def meta():
+    return _read_json(os.path.join(DATA_DIR, "meta.json"), {})
+
+
+def meta_set(key, value):
+    with _lock:
+        data = meta()
+        data[key] = value
+        _write_json(os.path.join(DATA_DIR, "meta.json"), data)
+
+
+def history():
+    return _read_json(os.path.join(DATA_DIR, "history.json"), [])
+
+
+def add_history(kind, title, text, links=None):
+    with _lock:
+        items = _read_json(os.path.join(DATA_DIR, "history.json"), [])
+        items.insert(0, {"id": uuid.uuid4().hex[:10], "kind": kind, "title": title, "text": text,
+                         "links": links or [], "at": datetime.datetime.now().isoformat(timespec="seconds")})
+        _write_json(os.path.join(DATA_DIR, "history.json"), items[:60])
+
+
+def write_shared():
+    """What the other apps («Еда», «Чеки») read: avatar for notifications and the slow AI entity."""
+    settings = get_settings()
+    smart = settings["smart"].get("entity") or "ai_task.dzharvis_dumaet"
+    _write_json(SHARED, {
+        "avatar_url": AVATAR_LOCAL if settings["notify"].get("avatar") and _state.get("avatar_ok") else "",
+        "smart_entities": [smart],
+        "phones": settings["notify"].get("phones") or [],
+    })
+
+
+# --------------------------------------------------------------------------
+# Home Assistant helpers
+# --------------------------------------------------------------------------
+
+def ingress_url():
+    slug = os.environ.get("APP_SLUG") or socket.gethostname().replace("-", "_", 1)
+    return f"/hassio/ingress/{slug}"
+
+
+def need_ha():
+    if HA is None or not HA.connected.is_set():
+        raise RuntimeError("нет связи с Home Assistant")
+
+
+def states():
+    need_ha()
+    return HA.request({"type": "get_states"})
+
+
+def entities():
+    """Everything the settings screen offers to pick from."""
+    sts = states()
+    by_domain = {}
+    for st in sts:
+        domain = st["entity_id"].split(".")[0]
+        by_domain.setdefault(domain, []).append(
+            {"id": st["entity_id"], "name": st["attributes"].get("friendly_name") or st["entity_id"], "state": st["state"]})
+    try:
+        services = HA.request({"type": "get_services"}).get("notify", {})
+    except Exception:  # pylint: disable=broad-except
+        services = {}
+    phones = sorted(s for s in services if s.startswith("mobile_app_"))
+    return {
+        "phones": [{"id": p, "name": phone_name(p)} for p in phones],
+        "speakers": by_domain.get("media_player", []),
+        "tts": by_domain.get("tts", []),
+        "weather": by_domain.get("weather", []),
+        "calendars": by_domain.get("calendar", []),
+        "ai": by_domain.get("ai_task", []),
+    }
+
+
+def phone_name(service):
+    name = service.removeprefix("mobile_app_").replace("_", " ")
+    return re.sub(r"\s+\d+$", "", name).strip().title()
+
+
+def plain_ai_entity(sts=None):
+    sts = sts or states()
+    smart = get_settings()["smart"].get("entity") or "ai_task.dzharvis_dumaet"
+    ids = sorted(s["entity_id"] for s in sts if s["entity_id"].startswith("ai_task.") and s["state"] != "unavailable")
+    return ([e for e in ids if e != smart] or ids or [None])[0]
+
+
+def smart_ai_entity(sts=None):
+    sts = sts or states()
+    wanted = get_settings()["smart"].get("entity")
+    ids = [s["entity_id"] for s in sts if s["entity_id"].startswith("ai_task.") and s["state"] != "unavailable"]
+    for candidate in (wanted, "ai_task.dzharvis_dumaet"):
+        if candidate and candidate in ids:
+            return candidate
+    return plain_ai_entity(sts)
+
+
+def ask_app(app, action, data=None, timeout=25):
+    """Ask «Еда» (food) or «Чеки» (checks) over their Jarvis event bridge."""
+    need_ha()
+    request_id = "jv-" + uuid.uuid4().hex
+    slot = {"event": threading.Event(), "result": None}
+    _waiters[request_id] = slot
+    try:
+        HA.fire_event(f"jarvis_{app}_request", {"action": action, "request_id": request_id, **(data or {})})
+        if not slot["event"].wait(timeout):
+            return {"error": f"приложение «{'Еда' if app == 'food' else 'Чеки'}» не ответило"}
+        return slot["result"]
+    finally:
+        _waiters.pop(request_id, None)
+
+
+def generate(entity, task_name, instructions, timeout=240):
+    resp = HA.call_service("ai_task", "generate_data",
+                           {"task_name": task_name, "instructions": instructions, "entity_id": entity},
+                           return_response=True, timeout=timeout)
+    return (resp or {}).get("data")
+
+
+def parse_json(raw):
+    if isinstance(raw, dict):
+        return raw
+    text = str(raw or "")
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        return json.loads(text[start:end + 1])
+    except ValueError:
+        return None
+
+
+# --------------------------------------------------------------------------
+# Delivery: phone push (with Jarvis's photo) and voice on a speaker
+# --------------------------------------------------------------------------
+
+def _minutes(hhmm):
+    try:
+        h, m = str(hhmm).split(":")
+        return int(h) * 60 + int(m)
+    except (ValueError, AttributeError):
+        return None
+
+
+def quiet_now(settings=None):
+    voice = (settings or get_settings())["voice"]
+    start, end = _minutes(voice.get("quiet_from")), _minutes(voice.get("quiet_to"))
+    if start is None or end is None or start == end:
+        return False
+    now = datetime.datetime.now()
+    cur = now.hour * 60 + now.minute
+    return start <= cur or cur < end if start > end else start <= cur < end
+
+
+def push(title, message, links=None, phones=None):
+    settings = get_settings()
+    targets = phones or settings["notify"].get("phones") or [p["id"] for p in entities()["phones"]]
+    data = {"url": ingress_url(), "clickAction": ingress_url(), "group": "jarvis"}
+    if settings["notify"].get("avatar") and _state.get("avatar_ok"):
+        data["image"] = AVATAR_LOCAL
+    if links:
+        data["actions"] = [{"action": "URI", "title": (l.get("title") or "Открыть")[:40], "uri": l["url"]}
+                           for l in links[:3] if str(l.get("url", "")).startswith("http")]
+    sent = []
+    for target in targets:
+        try:
+            HA.call_service("notify", target, {"title": title, "message": message, "data": data})
+            sent.append(target)
+        except Exception as exc:  # pylint: disable=broad-except
+            log.warning("notify %s: %s", target, exc)
+    return sent
+
+
+def speak(message, force=False):
+    settings = get_settings()
+    voice = settings["voice"]
+    speaker, tts = voice.get("speaker"), voice.get("tts")
+    if not speaker:
+        return "колонка не выбрана"
+    if not force and quiet_now(settings):
+        return "тихие часы"
+    if not tts:
+        tts = next((t["id"] for t in entities()["tts"]), None)
+    if not tts:
+        return "нет движка голоса (TTS)"
+    try:
+        if voice.get("volume") is not None:
+            HA.call_service("media_player", "volume_set", {"volume_level": float(voice["volume"])},
+                            {"entity_id": speaker})
+        HA.call_service("tts", "speak", {"media_player_entity_id": speaker, "message": message, "cache": False},
+                        {"entity_id": tts}, timeout=60)
+        return "ok"
+    except Exception as exc:  # pylint: disable=broad-except
+        log.warning("speak: %s", exc)
+        return f"ошибка: {exc}"
+
+
+def deliver(channels, title, message, voice_text=None, links=None):
+    result = {}
+    if "push" in channels:
+        result["push"] = push(title, message, links)
+    if "voice" in channels:
+        result["voice"] = speak(voice_text or message)
+    return result
+
+
+# --------------------------------------------------------------------------
+# Morning briefing
+# --------------------------------------------------------------------------
+
+def weather_info(sts):
+    settings = get_settings()
+    entity = settings.get("weather") or next((s["entity_id"] for s in sts if s["entity_id"].startswith("weather.")), None)
+    if not entity:
+        return None
+    st = next((s for s in sts if s["entity_id"] == entity), None)
+    out = {"now": st["state"] if st else None, "temp_now": (st or {}).get("attributes", {}).get("temperature")}
+    try:
+        resp = HA.call_service("weather", "get_forecasts", {"type": "daily"}, {"entity_id": entity},
+                               return_response=True)
+        day = ((resp or {}).get(entity, {}).get("forecast") or [None])[0]
+        if day:
+            out.update({"condition": day.get("condition"), "high": day.get("temperature"), "low": day.get("templow"),
+                        "rain_chance": day.get("precipitation_probability"), "rain_mm": day.get("precipitation")})
+    except Exception as exc:  # pylint: disable=broad-except
+        log.info("forecast: %s", exc)
+    return out
+
+
+def calendar_info(sts):
+    cals = [s["entity_id"] for s in sts if s["entity_id"].startswith("calendar.")]
+    if not cals:
+        return None
+    start = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    try:
+        resp = HA.call_service("calendar", "get_events",
+                               {"start_date_time": start.isoformat(), "end_date_time": (start + datetime.timedelta(days=1)).isoformat()},
+                               {"entity_id": cals}, return_response=True)
+    except Exception as exc:  # pylint: disable=broad-except
+        log.info("calendar: %s", exc)
+        return None
+    events = []
+    for cal, body in (resp or {}).items():
+        for ev in body.get("events", []):
+            when = ev.get("start", "")
+            events.append({"time": when[11:16] if "T" in when else "весь день", "what": ev.get("summary")})
+    return sorted(events, key=lambda e: e["time"])
+
+
+def collect(parts=None):
+    """All the facts for a briefing or a "what do I need to do" answer."""
+    parts = parts or DEFAULT_SETTINGS["briefing"]["parts"]
+    sts = states()
+    today = datetime.date.today()
+    facts = {"date": f"{DAY_NAMES[today.weekday()]}, {today.day} {MONTHS[today.month - 1]}"}
+    if parts.get("weather"):
+        facts["weather"] = weather_info(sts)
+    if parts.get("calendar"):
+        facts["calendar"] = calendar_info(sts)
+    if any(parts.get(k) for k in ("menu", "defrost", "expiring", "shopping")):
+        food = ask_app("food", "briefing")
+        if isinstance(food, dict) and not food.get("error"):
+            if parts.get("menu"):
+                facts["menu_today"] = food.get("today")
+                facts["menu_plan"] = food.get("plan_status")
+            if parts.get("defrost"):
+                facts["defrost_for_today"] = food.get("defrost_today")
+                facts["defrost_for_tomorrow"] = food.get("defrost_tomorrow")
+            if parts.get("expiring"):
+                facts["food_expiring"] = food.get("expiring")
+            if parts.get("shopping"):
+                facts["shopping_left"] = food.get("shopping_left")
+                facts["shop_day"] = food.get("shop_day")
+        else:
+            facts["food_error"] = (food or {}).get("error")
+    if parts.get("papers"):
+        papers = ask_app("checks", "briefing")
+        if isinstance(papers, dict) and not papers.get("error"):
+            facts["to_pay_this_week"] = papers.get("due_this_week")
+            facts["documents_expiring"] = papers.get("expiring_within_30_days")
+        else:
+            facts["papers_error"] = (papers or {}).get("error")
+    return facts
+
+
+BRIEF_PROMPT = """Ты — Джарвис, домашний помощник семьи (как дворецкий из фильмов: вежливый, тёплый, с лёгкой иронией).
+Напиши утреннюю сводку по-русски по фактам ниже.
+Правила:
+- коротко: 4–8 строк, каждая строка — одна мысль, без markdown, без списков с маркерами, максимум 2 эмодзи;
+- первая строка — приветствие и день недели;
+- погода: температура и нужен ли зонт/куртка;
+- меню на сегодня одной строкой;
+- если что-то надо разморозить — скажи что и для какого блюда;
+- если продукты портятся — предложи пустить их в дело;
+- платежи и бумаги со сроком — что, сколько и до какого числа;
+- пустые и отсутствующие пункты пропускай молча, ничего не выдумывай;
+- не обращайся по имени — сводку читает вся семья.
+Факты (JSON):
+"""
+
+
+def template_briefing(f):
+    lines = [f"Доброе утро! Сегодня {f['date']}."]
+    w = f.get("weather") or {}
+    if w.get("high") is not None:
+        rain = f", дождь {w['rain_chance']}%" if w.get("rain_chance") else ""
+        lines.append(f"Погода: до {w['high']:g}°, ночью {w.get('low', '')}°{rain}.")
+    if f.get("menu_today"):
+        lines.append("Меню: " + "; ".join(f"{k.lower()} — {v}" for k, v in f["menu_today"].items()) + ".")
+    for d in f.get("defrost_for_today") or []:
+        lines.append(f"Разморозить {d['product']} — для «{d['dish']}».")
+    if f.get("food_expiring"):
+        lines.append("Скоро испортится: " + ", ".join(x["product"] for x in f["food_expiring"]) + ".")
+    for p in f.get("to_pay_this_week") or []:
+        lines.append(f"Оплатить: {p.get('title') or p.get('vendor')} — {p.get('total') or ''} ₪ до {p.get('due_date')}.")
+    for d in f.get("documents_expiring") or []:
+        lines.append(f"{d['title']} действует до {d['valid_until']}.")
+    for e in f.get("calendar") or []:
+        lines.append(f"{e['time']} — {e['what']}.")
+    return "\n".join(lines)
+
+
+def compose_briefing(facts):
+    try:
+        entity = plain_ai_entity()
+        text = generate(entity, "jarvis morning briefing", BRIEF_PROMPT + json.dumps(facts, ensure_ascii=False), timeout=90)
+        text = str(text or "").strip()
+        if text:
+            return text
+    except Exception as exc:  # pylint: disable=broad-except
+        log.warning("briefing AI: %s", exc)
+    return template_briefing(facts)
+
+
+def run_briefing(channels=None, force_voice=False):
+    settings = get_settings()
+    cfg = settings["briefing"]
+    facts = collect(cfg["parts"])
+    text = compose_briefing(facts)
+    channels = channels or cfg.get("channels") or ["push"]
+    result = {}
+    if "push" in channels:
+        result["push"] = push("Доброе утро", text)
+    if "voice" in channels:
+        result["voice"] = speak(text, force=force_voice)
+    add_history("briefing", "Утренняя сводка", text)
+    _state["last"]["briefing"] = {"at": datetime.datetime.now().isoformat(timespec="seconds"), "result": result}
+    return {"text": text, "sent": result, "facts": facts}
+
+
+# --------------------------------------------------------------------------
+# Proactive hints
+# --------------------------------------------------------------------------
+
+def hint_defrost(dry=False):
+    food = ask_app("food", "briefing")
+    items = (food or {}).get("defrost_tomorrow") or []
+    if not items:
+        return None
+    parts = [f"{d['product']} — для «{d['dish']}» ({d['meal'].lower()})" for d in items]
+    text = "Завтра по меню нужно из морозилки: " + "; ".join(parts) + ". Переложите в холодильник на ночь."
+    if not dry:
+        deliver(get_settings()["hints"].get("channels") or ["push"], "Разморозить к завтра", text)
+        add_history("hint", "Разморозить к завтра", text)
+    return text
+
+
+def hint_expiring(dry=False):
+    food = ask_app("food", "briefing")
+    items = (food or {}).get("expiring") or []
+    if not items:
+        return None
+    names = ", ".join(i["product"] for i in items)
+    text = f"Скоро испортится: {names}. Скажите «Джарвис, что приготовить из того, что есть» — подберу рецепт."
+    if not dry:
+        deliver(get_settings()["hints"].get("channels") or ["push"], "Пора пустить в дело", text)
+        add_history("hint", "Пора пустить в дело", text)
+    return text
+
+
+# --------------------------------------------------------------------------
+# Think hard: the smarter model with web search
+# --------------------------------------------------------------------------
+
+THINK_PROMPT = """Ты — «мозг» голосового помощника Джарвис. Семья живёт в Израиле, говорит по-русски, сейчас {now}.
+Джарвис (быстрая модель) передал тебе задачу, которая требует поиска в интернете, сравнения или планирования:
+заказ еды, ресторан и бронь столика, такси, билеты на самолёт, гостиницы, отпуск, концерты и стендап,
+сравнение цен, сложные вопросы.
+
+Задача: {task}
+Что уже обсудили с семьёй: {context}
+
+Как работать:
+- ищи в интернете и открывай страницы; цены, меню, адреса и время работы — только из найденного, не выдумывай;
+- для заказов и брони ты НЕ заказываешь и НЕ платишь сам: найди варианты и дай прямые ссылки, где семья
+  сама подтвердит и оплатит (страница ресторана в Wolt, 10bis, Mishloha или на сайте ресторана; Ontopo или Tabit
+  для столиков; Gett или Yango для такси; Booking, сайты авиакомпаний, Kiwi, Skyscanner, Eventim, Leaan для билетов);
+- если для решения не хватает данных (город, дата, сколько человек, бюджет, какие роллы) — дай 2–4 варианта
+  и сформулируй один короткий вопрос;
+- если смотришь меню — назови 3–6 позиций с ценами, чтобы можно было выбрать голосом.
+
+Ответь ТОЛЬКО JSON без пояснений:
+{{"say": "что Джарвис скажет вслух: 1–4 коротких предложения по-русски, без ссылок и без markdown",
+"details": "подробнее для экрана телефона: варианты, цены, адреса, до 900 знаков",
+"links": [{{"title": "коротко, до 30 знаков", "url": "https://..."}}],
+"question": "уточняющий вопрос или пустая строка"}}"""
+
+
+def think(task, context="", send_links=None):
+    need_ha()
+    settings = get_settings()
+    entity = smart_ai_entity()
+    now = datetime.datetime.now()
+    prompt = THINK_PROMPT.format(now=f"{DAY_NAMES[now.weekday()]} {now:%d.%m.%Y %H:%M}", task=task,
+                                 context=context or "ничего")
+    started = time.time()
+    raw = generate(entity, "jarvis think", prompt, timeout=280)
+    data = parse_json(raw) or {"say": str(raw or "")[:500], "details": "", "links": []}
+    links = [l for l in (data.get("links") or []) if isinstance(l, dict) and str(l.get("url", "")).startswith("http")]
+    send = settings["smart"].get("send_links", True) if send_links is None else send_links
+    sent = []
+    if links and send:
+        sent = push("Джарвис нашёл", (data.get("details") or data.get("say") or "")[:900], links)
+    add_history("think", task[:80], data.get("details") or data.get("say") or "", links)
+    log.info("think: %.0fs via %s, %d links", time.time() - started, entity, len(links))
+    return {"say": data.get("say"), "question": data.get("question") or "", "details": data.get("details"),
+            "links": links, "links_sent_to_phone": bool(sent),
+            "note": "Ссылки отправлены на телефон — заказ и оплату семья подтверждает сама." if sent else ""}
+
+
+# --------------------------------------------------------------------------
+# Jarvis bridge
+# --------------------------------------------------------------------------
+
+def jarvis_action(action, data):
+    if action == "think":
+        return think(data.get("task") or "", data.get("context") or "", data.get("send_links"))
+    if action == "todo":
+        facts = collect({**DEFAULT_SETTINGS["briefing"]["parts"], "weather": False})
+        return {"facts": facts, "hint": "ответь коротко: что сделать сегодня и на этой неделе; пустое пропусти"}
+    if action == "briefing":
+        if data.get("send"):
+            return run_briefing(force_voice=True)
+        facts = collect(get_settings()["briefing"]["parts"])
+        return {"text": compose_briefing(facts)}
+    if action == "settings":
+        return get_settings()
+    return {"error": f"неизвестное действие {action}"}
+
+
+def on_event(event_type, data):
+    if event_type in ("jarvis_food_response", "jarvis_checks_response"):
+        slot = _waiters.get(data.get("request_id"))
+        if slot:
+            slot["result"] = data.get("result")
+            slot["event"].set()
+        return
+    if event_type != "jarvis_request":
+        return
+    time.sleep(0.15)  # let the calling script reach its wait_for_trigger
+    try:
+        result = jarvis_action(data.get("action"), data)
+    except Exception as exc:  # pylint: disable=broad-except
+        log.exception("jarvis action failed")
+        result = {"error": f"{type(exc).__name__}: {exc}"}
+    try:
+        HA.fire_event("jarvis_response", {"request_id": data.get("request_id"), "result": result})
+    except Exception:  # pylint: disable=broad-except
+        log.exception("could not answer Jarvis")
+
+
+# --------------------------------------------------------------------------
+# Avatar for notifications and the scheduler
+# --------------------------------------------------------------------------
+
+def install_avatar():
+    """Copy Jarvis's photo to /config/www so notifications can show it (/local/jarvis/avatar.jpg)."""
+    try:
+        target = os.path.join(CONFIG_ROOT, "www", "jarvis", "avatar.jpg")
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(os.path.join(STATIC, "avatar.jpg"), "rb") as src, open(target, "wb") as dst:
+            dst.write(src.read())
+    except OSError as exc:
+        log.warning("avatar copy: %s", exc)
+    _state["avatar_ok"] = check_avatar()
+    write_shared()
+
+
+def check_avatar():
+    for base in ("http://homeassistant:8123", "https://homeassistant:8123"):
+        try:
+            with urllib.request.urlopen(base + AVATAR_LOCAL, timeout=5) as resp:  # noqa: S310
+                return resp.status == 200
+        except Exception:  # pylint: disable=broad-except
+            continue
+    return False
+
+
+def due(job_key, hhmm, today, now):
+    start = _minutes(hhmm)
+    if start is None:
+        return False
+    cur = now.hour * 60 + now.minute
+    return meta().get(job_key) != today.isoformat() and start <= cur < start + 120
+
+
+def scheduler():
+    time.sleep(20)
+    checked = 0
+    while True:
+        try:
+            if HA is not None and HA.connected.is_set():
+                if time.time() - checked > 3600:
+                    checked = time.time()
+                    install_avatar()
+                settings = get_settings()
+                now = datetime.datetime.now()
+                today = now.date()
+                brief = settings["briefing"]
+                if brief.get("enabled") and today.weekday() in (brief.get("days") or []) and due("sent_briefing", brief.get("time"), today, now):
+                    meta_set("sent_briefing", today.isoformat())
+                    run_briefing()
+                hints = settings["hints"]
+                if hints["defrost"].get("enabled") and due("sent_defrost", hints["defrost"].get("time"), today, now):
+                    meta_set("sent_defrost", today.isoformat())
+                    hint_defrost()
+                if hints["expiring"].get("enabled") and due("sent_expiring", hints["expiring"].get("time"), today, now):
+                    meta_set("sent_expiring", today.isoformat())
+                    hint_expiring()
+        except Exception:  # pylint: disable=broad-except
+            log.exception("scheduler")
+        time.sleep(30)
+
+
+# --------------------------------------------------------------------------
+# HTTP (ingress UI)
+# --------------------------------------------------------------------------
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Jarvis/0.1"
+
+    def log_message(self, fmt, *args):
+        log.debug(fmt, *args)
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        if not isinstance(body, (bytes, bytearray)):
+            body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        return json.loads(raw or b"{}")
+
+    def do_GET(self):  # noqa: N802
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            if path in ("/", "/index.html"):
+                with open(os.path.join(STATIC, "index.html"), "rb") as fh:
+                    return self._send(200, fh.read(), "text/html; charset=utf-8")
+            if path in ("/avatar.jpg", "/avatar_round.png"):
+                with open(os.path.join(STATIC, path.lstrip("/")), "rb") as fh:
+                    return self._send(200, fh.read(), "image/jpeg" if path.endswith("jpg") else "image/png")
+            if path == "/api/settings":
+                return self._send(200, get_settings())
+            if path == "/api/options":
+                return self._send(200, entities())
+            if path == "/api/status":
+                sts = states()
+                smart = smart_ai_entity(sts)
+                return self._send(200, {"avatar_ok": _state.get("avatar_ok"), "smart": smart,
+                                        "smart_ok": smart != plain_ai_entity(sts), "plain": plain_ai_entity(sts),
+                                        "quiet": quiet_now(), "last": _state["last"], "sent": meta()})
+            if path == "/api/history":
+                return self._send(200, history())
+            return self._send(404, {"error": "not found"})
+        except Exception as exc:  # pylint: disable=broad-except
+            log.exception("GET %s", path)
+            return self._send(500, {"error": str(exc)})
+
+    def do_POST(self):  # noqa: N802
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            body = self._body()
+            if path == "/api/settings":
+                return self._send(200, save_settings(body))
+            if path == "/api/test/briefing":
+                return self._send(200, run_briefing(body.get("channels"), force_voice=True))
+            if path == "/api/test/voice":
+                return self._send(200, {"result": speak(body.get("text") or "Добрый вечер. Джарвис на связи.", force=True)})
+            if path == "/api/test/push":
+                return self._send(200, {"sent": push("Джарвис", body.get("text") or "Проверка связи. Всё работает.")})
+            if path == "/api/test/hints":
+                return self._send(200, {"defrost": hint_defrost(dry=True), "expiring": hint_expiring(dry=True)})
+            if path == "/api/think":
+                return self._send(200, think(body.get("task") or "", body.get("context") or "", body.get("send_links")))
+            if path == "/api/history/clear":
+                _write_json(os.path.join(DATA_DIR, "history.json"), [])
+                return self._send(200, {"ok": True})
+            return self._send(404, {"error": "not found"})
+        except Exception as exc:  # pylint: disable=broad-except
+            log.exception("POST %s", path)
+            return self._send(500, {"error": str(exc)})
+
+
+def main():
+    global HA  # pylint: disable=global-statement
+    os.makedirs(DATA_DIR, exist_ok=True)
+    token = os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        try:
+            with open("/run/s6/container_environment/SUPERVISOR_TOKEN", encoding="utf-8") as fh:
+                token = fh.read().strip()
+        except OSError:
+            token = None
+    if token:
+        HA = HAClient(token, on_event=on_event,
+                      event_type=["jarvis_request", "jarvis_food_response", "jarvis_checks_response"])
+        threading.Thread(target=HA.run_forever, daemon=True).start()
+        threading.Thread(target=scheduler, daemon=True).start()
+    else:
+        log.warning("No SUPERVISOR_TOKEN: Jarvis is offline")
+    try:
+        write_shared()
+    except OSError as exc:
+        log.warning("shared: %s", exc)
+    log.info("Jarvis on port %d", PORT)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
