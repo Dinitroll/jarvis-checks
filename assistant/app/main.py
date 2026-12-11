@@ -145,7 +145,12 @@ def write_shared():
 
 def ingress_url():
     slug = os.environ.get("APP_SLUG") or socket.gethostname().replace("-", "_", 1)
-    return f"/{slug}"  # the sidebar panel: opens the app inside HA (the /hassio/ingress/ path does not on iPhone)
+    return f"/{slug}"  # the sidebar panel
+
+
+def open_url():
+    """What a tapped notification opens: the iPhone app's own deep link (a plain path shows the last page instead)."""
+    return "homeassistant://navigate" + ingress_url()
 
 
 def need_ha():
@@ -263,7 +268,7 @@ def quiet_now(settings=None):
 def push(title, message, links=None, phones=None):
     settings = get_settings()
     targets = phones or settings["notify"].get("phones") or [p["id"] for p in entities()["phones"]]
-    data = {"url": ingress_url(), "clickAction": ingress_url(), "group": "jarvis"}
+    data = {"url": open_url(), "clickAction": ingress_url(), "group": "jarvis"}
     if settings["notify"].get("avatar"):
         data["image"] = AVATAR_PUBLIC
     if links:

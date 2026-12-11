@@ -277,7 +277,12 @@ def forward_to_food(doc_id):
 
 def ingress_url():
     slug = os.environ.get("APP_SLUG") or socket.gethostname().replace("-", "_", 1)
-    return f"/{slug}"  # the sidebar panel: opens the app inside HA (the /hassio/ingress/ path does not on iPhone)
+    return f"/{slug}"  # the sidebar panel
+
+
+def open_url():
+    """What a tapped notification opens: the iPhone app's own deep link (a plain path shows the last page instead)."""
+    return "homeassistant://navigate" + ingress_url()
 
 
 def notify(message, title="Чеки"):
@@ -289,7 +294,7 @@ def notify(message, title="Чеки"):
         return
     for target in [s for s in services if s.startswith("mobile_app_")]:
         try:
-            extra = {"url": ingress_url(), "clickAction": ingress_url(), "group": "jarvis-checks"}
+            extra = {"url": open_url(), "clickAction": ingress_url(), "group": "jarvis-checks"}
             if jarvis_shared().get("avatar_url"):
                 extra["image"] = jarvis_shared()["avatar_url"]
             HA.call_service("notify", target, {"title": title, "message": message, "data": extra})
