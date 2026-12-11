@@ -51,7 +51,7 @@ DEFAULT_SETTINGS = {
     },
     "voice": {"tts": "", "speaker": "", "volume": 0.5, "quiet_from": "22:30", "quiet_to": "07:00"},
     "notify": {"phones": [], "avatar": True},
-    "smart": {"entity": "", "send_links": True},
+    "smart": {"entity": "", "send_links": True, "home": ""},
     "weather": "",
 }
 DAY_NAMES = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
@@ -486,7 +486,7 @@ def hint_expiring(dry=False):
 # Think hard: the smarter model with web search
 # --------------------------------------------------------------------------
 
-THINK_PROMPT = """Ты — «мозг» голосового помощника Джарвис. Семья живёт в Израиле, говорит по-русски, сейчас {now}.
+THINK_PROMPT = """Ты — «мозг» голосового помощника Джарвис. Семья живёт в Израиле ({home}), говорит по-русски, сейчас {now}.
 Джарвис (быстрая модель) передал тебе задачу, которая требует поиска в интернете, сравнения или планирования:
 заказ еды, ресторан и бронь столика, такси, билеты на самолёт, гостиницы, отпуск, концерты и стендап,
 сравнение цен, сложные вопросы.
@@ -510,12 +510,23 @@ THINK_PROMPT = """Ты — «мозг» голосового помощника 
 "question": "уточняющий вопрос или пустая строка"}}"""
 
 
+def home_place(settings):
+    """Where home is: the city from settings, otherwise HA's home coordinates (web search has no location for Israel)."""
+    if settings["smart"].get("home"):
+        return "дом: " + settings["smart"]["home"]
+    try:
+        cfg = HA.request({"type": "get_config"})
+        return f"координаты дома {cfg.get('latitude'):.3f}, {cfg.get('longitude'):.3f} — определи город сам"
+    except Exception:  # pylint: disable=broad-except
+        return "город уточни у семьи"
+
+
 def think(task, context="", send_links=None):
     need_ha()
     settings = get_settings()
     entity = smart_ai_entity()
     now = datetime.datetime.now()
-    prompt = THINK_PROMPT.format(now=f"{DAY_NAMES[now.weekday()]} {now:%d.%m.%Y %H:%M}", task=task,
+    prompt = THINK_PROMPT.format(home=home_place(settings), now=f"{DAY_NAMES[now.weekday()]} {now:%d.%m.%Y %H:%M}", task=task,
                                  context=context or "ничего")
     started = time.time()
     raw = generate(entity, "jarvis think", prompt, timeout=280)
