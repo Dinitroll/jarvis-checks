@@ -407,7 +407,7 @@ async function loadCore() {
   try {
     C = await api("/api/core");
     $("#sttsel").innerHTML = C.stt.map(p => `<option value="${esc(p.id)}" ${p.id === C.pipeline.stt_engine ? "selected" : ""}>${esc(p.name)}</option>`).join("");
-    $("#satrows").innerHTML = C.satellites.map(satRow).join("") || `<div class="row"><div class="body s">Колонка не в сети</div></div>`;
+    $("#satrows").innerHTML = C.satellites.filter(x => !/timer_ringing/.test(x.entity_id)).map(satRow).join("") || `<div class="row"><div class="body s">Колонка не в сети</div></div>`;
     $$("#satrows [data-ent]").forEach(el => el.onchange = async () => {
       const v = el.type === "checkbox" ? el.checked : el.value;
       try { await api("/api/core/entity", {entity_id: el.dataset.ent, value: v}); hud("Сохранено", 900); } catch (e) { hud("Ошибка: " + e.message, 3000); loadCore(); }
@@ -415,8 +415,14 @@ async function loadCore() {
     $$("#satrows input[type=range]").forEach(el => el.oninput = () => { const b = el.parentElement.querySelector("b"); if (b) b.textContent = el.value; });
   } catch (e) { $("#satrows").innerHTML = `<div class="row"><div class="body s">${esc(e.message)}</div></div>`; }
 }
+const SAT_RU = {"Mic Noise Suppression": "Шумоподавление микрофона", "Voice pipeline": "Режим конвейера", "Wake word 2": "Второе слово-активатор",
+  "Assistant 2": "Ассистент для второго слова", "Mic Auto Gain": "Автоусиление микрофона", "Mic Volume": "Громкость микрофона",
+  "Stop Word Sensitivity": "Чувствительность «стоп»", "Wake Word 1 Sensitivity": "Чувствительность слова-активатора",
+  "Wake Word 2 Sensitivity": "Чувствительность второго слова", "Mute": "Микрофон выключен", "Thinking Sound": "Звук «думаю»",
+  "Фраза активации": "Слово-активатор"};
 function satRow(x) {
-  const name = esc(x.name.replace(/^Jarvis Salon\s*/, "") || x.name);
+  const short = x.name.replace(/^Jarvis Salon\s*/, "") || x.name;
+  const name = esc(SAT_RU[short] || short);
   if (x.domain === "switch") return `<div class="row"><div class="body">${name}</div><input type="checkbox" class="sw" data-ent="${esc(x.entity_id)}" ${x.state === "on" ? "checked" : ""}></div>`;
   if (x.domain === "select") return `<div class="row"><label class="k">${name}</label><select class="val" data-ent="${esc(x.entity_id)}">${(x.options || []).map(o => `<option ${o === x.state ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
   return `<div class="row"><label class="k" style="max-width:45%">${name}</label><span class="rng" style="display:flex;flex:1;align-items:center;gap:8px"><input type="range" min="${x.min ?? 0}" max="${x.max ?? 1}" step="${x.step ?? 0.01}" value="${esc(x.state)}" data-ent="${esc(x.entity_id)}"><b style="min-width:40px;text-align:right;font-weight:500">${esc(x.state)}</b></span></div>`;
@@ -452,7 +458,8 @@ function fieldHtml(f, i) {
     const list = optList(cfg); if (val != null && !list.some(o => o.v === val)) list.unshift({v: val, l: val});
     body = `<select data-f="${i}">${list.map(o => `<option value="${esc(o.v)}" ${o.v === val ? "selected" : ""}>${esc(o.l)}</option>`).join("")}</select>`;
   } else if (kind === "number" || kind === "integer" || kind === "float") {
-    const mn = cfg.min ?? 0, mx = cfg.max ?? 100, st = cfg.step ?? (kind === "integer" ? 1 : 0.01);
+    const unit = kind === "float" && !f.selector;
+    const mn = cfg.min ?? 0, mx = cfg.max ?? (unit ? 1 : 100), st = cfg.step ?? (kind === "integer" ? 1 : 0.05);
     body = cfg.mode === "box" || mx - mn > 1000
       ? `<input type="number" data-f="${i}" min="${mn}" max="${mx}" step="${st === "any" ? "any" : st}" value="${esc(val ?? "")}">`
       : `<div class="rng"><input type="range" data-f="${i}" min="${mn}" max="${mx}" step="${st}" value="${esc(val ?? mn)}" oninput="this.nextElementSibling.textContent=this.value"><b>${esc(val ?? mn)}</b></div>`;
