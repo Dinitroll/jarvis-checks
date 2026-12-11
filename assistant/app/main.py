@@ -947,6 +947,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/core/preview":
                     data, ctype = CORE.preview(body.get("voice"), body.get("model"), body.get("text"))
                     return self._send(200, data, ctype)
+                if path == "/api/core/voice/sync":
+                    return self._send(200, {"voice": CORE.sync_pipeline_voice()})
                 if path == "/api/core/prompt/replace":
                     return self._send(200, CORE.prompt_replace(body.get("old") or "", body.get("new") or ""))
                 if path == "/api/core/flow/abort":
@@ -973,7 +975,8 @@ def main():
     if token:
         HA = HAClient(token, on_event=on_event,
                       event_type=["jarvis_request", "jarvis_food_response", "jarvis_checks_response"])
-        CORE = Core(HA)
+        CORE = Core(HA, on_voice_change=lambda: threading.Thread(
+            target=lambda: _safe(lambda: ensure_voice_clips(force=True)), daemon=True).start())
         threading.Thread(target=HA.run_forever, daemon=True).start()
         threading.Thread(target=scheduler, daemon=True).start()
     else:

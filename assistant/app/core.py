@@ -44,9 +44,10 @@ HINTS = {
 
 
 class Core:
-    def __init__(self, ha):
+    def __init__(self, ha, on_voice_change=None):
         self.ha = ha
         self.flows = {}  # flow_id -> kind
+        self.on_voice_change = on_voice_change
 
     # ------------------------------------------------------------------ REST
     def rest(self, method, path, body=None, timeout=60):
@@ -200,7 +201,29 @@ class Core:
         kind = self.flows.get(flow_id)
         if not kind:
             raise RuntimeError("форма устарела, откройте заново")
-        return self._shape(kind, self.rest("POST", self._base(kind) + flow_id, data or {}))
+        step = self._shape(kind, self.rest("POST", self._base(kind) + flow_id, data or {}))
+        if kind == "voice" and step.get("type") == "done":
+            self.sync_pipeline_voice()
+        return step
+
+    def sync_pipeline_voice(self):
+        """The pipeline stores its own voice, which wins over the integration's: keep it equal to ElevenLabs' choice."""
+        entry = self.voice_entry()
+        found = next((e for e in self.entries("elevenlabs") if e["entry_id"] == entry), None)
+        voice = ((found or {}).get("options") or {}).get("voice")
+        if not voice:
+            entry_data = self.ha.request({"type": "config_entries/get_single", "entry_id": entry}) if entry else {}
+            voice = ((entry_data.get("config_entry") or {}).get("options") or {}).get("voice")
+        pipe = self.pipeline()
+        if voice and pipe and pipe.get("tts_voice") != voice:
+            keys = ("conversation_engine", "conversation_language", "language", "name", "stt_engine", "stt_language",
+                    "tts_engine", "tts_language", "tts_voice", "wake_word_entity", "wake_word_id", "prefer_local_intents")
+            payload = {k: pipe.get(k) for k in keys if k in pipe}
+            payload["tts_voice"] = voice
+            self.ha.request({"type": "assist_pipeline/pipeline/update", "pipeline_id": pipe["id"], **payload})
+        if self.on_voice_change:
+            self.on_voice_change()
+        return voice
 
     def flow_abort(self, flow_id):
         kind = self.flows.pop(flow_id, None)
