@@ -758,7 +758,7 @@ def ensure_voice_clips(force=False):
     raw = get_settings()["voice"].get("listen_phrase") or ""
     phrases = [p.strip() for p in re.split(r"[|\n]", raw) if p.strip()] or ["Слушаю."]
     phrases = phrases[:8]
-    names = []
+    names, changed = [], False
     for i, text in enumerate(phrases, 1):
         name = f"listen_{i}"
         try:
@@ -768,13 +768,24 @@ def ensure_voice_clips(force=False):
             same = False
         if force or not same or not os.path.exists(os.path.join(VOICE_DIR, name + ".mp3")):
             make_voice_clip(name, text)
+            changed = True
         names.append(name + ".mp3")
     os.makedirs(VOICE_DIR, exist_ok=True)
     with open(os.path.join(VOICE_DIR, "list.txt"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(names) + "\n")
     # The satellite reads this to choose: a spoken reply after the wake word, or just a short signal.
-    with open(os.path.join(VOICE_DIR, "mode.txt"), "w", encoding="utf-8") as fh:
-        fh.write("voice\n" if get_settings()["voice"].get("listen_reply", True) else "beep\n")
+    # Line 2 changes whenever the clips are re-made, so the satellite fetches them at once.
+    mode_path = os.path.join(VOICE_DIR, "mode.txt")
+    stamp = ""
+    try:
+        with open(mode_path, encoding="utf-8") as fh:
+            stamp = (fh.read().splitlines() + ["", ""])[1]
+    except OSError:
+        pass
+    if changed or not stamp:
+        stamp = str(int(time.time()))
+    with open(mode_path, "w", encoding="utf-8") as fh:
+        fh.write(("voice" if get_settings()["voice"].get("listen_reply", True) else "beep") + "\n" + stamp + "\n")
     return ["/local/jarvis/voice/" + n for n in names]
 
 
