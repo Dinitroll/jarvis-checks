@@ -695,7 +695,7 @@ def install_avatar():
 
 def check_avatar():
     errors = []
-    for base in ("http://homeassistant:8123", "http://172.30.32.1:8123", "https://homeassistant:8123"):
+    for base in ("http://homeassistant:8123", "http://homeassistant", "http://172.30.32.1", "https://homeassistant:8123"):
         try:
             import ssl  # pylint: disable=import-outside-toplevel
             ctx = ssl._create_unverified_context() if base.startswith("https") else None  # noqa: S323
