@@ -148,6 +148,14 @@
   .card .lnk { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .card .lnk a { background: var(--fill); color: var(--blue); text-decoration: none; padding: 5px 11px; border-radius: 15px; font-size: 15px; }
   .row input[type=time].val { flex: none; margin-left: auto; text-align: right; }
+  .fld { background: var(--card); border-radius: 12px; padding: 10px 16px 12px; margin-bottom: 10px; }
+  .fld .fl { font-size: 13px; color: var(--sec); margin-bottom: 6px; display: flex; justify-content: space-between; gap: 8px; }
+  .fld .fh { font-size: 13px; color: var(--sec); margin-top: 6px; }
+  .fld select, .fld input[type=text], .fld input[type=number] { width: 100%; border: 0; background: var(--fill); border-radius: 9px; padding: 9px 10px; font-size: 17px; outline: none; -webkit-appearance: none; appearance: none; }
+  .fld textarea { width: 100%; min-height: 50vh; border: 0; background: var(--fill); border-radius: 9px; padding: 10px; font: 14px/1.45 ui-monospace, Menlo, monospace; color: var(--text); outline: none; resize: vertical; }
+  .fld .ck { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; }
+  .fld .rng { display: flex; align-items: center; gap: 10px; } .fld .rng b { min-width: 44px; text-align: right; font-weight: 500; }
+  .err { color: var(--red); font-size: 15px; margin: 4px 0 10px; }
   input[type=range] { flex: 1; accent-color: var(--blue); }
 </style>
 </head>
@@ -260,12 +268,31 @@
       <a class="row tap" href="/3550e259_checks" target="_top" style="color:inherit;text-decoration:none"><span class="badge" style="background:var(--blue)">🧾</span><div class="body">Чеки<div class="s">чеки, счета, бумаги, гарантии</div></div><span class="chev">›</span></a>
     </div>
   </section>
+  <!-- CORE: Jarvis's own HA settings -->
+  <section id="core">
+    <div class="hdr">Голос</div>
+    <div class="group icons">
+      <div class="row tap" data-flow="voice"><span class="badge" style="background:var(--purple)">🎙</span><div class="body">Голос, модель, темп<div class="s" id="corevoice">ElevenLabs: голос, скорость, стабильность, распознавание</div></div><span class="chev">›</span></div>
+    </div>
+    <div class="hdr">Характер и мозг</div>
+    <div class="group icons">
+      <div class="row tap" data-flow="brain"><span class="badge" style="background:var(--orange)">🧠</span><div class="body">Инструкции и модель Claude<div class="s">характер, как отвечать, что можно, модель</div></div><span class="chev">›</span></div>
+    </div>
+    <div class="hdr">Распознавание речи</div>
+    <div class="group"><div class="row"><label class="k">Кто слушает</label><select class="val" id="sttsel"></select></div></div>
+    <div class="ftr">ElevenLabs — облако, лучше понимает детей и шум. onnx-asr (GigaAM) — локально на Home Assistant, без интернета.</div>
+    <div class="hdr">Колонка</div>
+    <div class="group" id="satrows"><div class="row"><div class="body s">Загружаю…</div></div></div>
+    <div class="ftr">«Определение окончания разговора»: relaxed — ждёт дольше, прежде чем закончить слушать. «Чувствительность» слова-активатора: выше — реже ложные срабатывания, но может не услышать.</div>
+    <div class="btnrow"><button class="btn" id="testvoice2">Сказать проверочную фразу</button></div>
+  </section>
 </main>
 
 <nav class="tabbar">
   <button data-tab="home" class="on"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>Джарвис</button>
   <button data-tab="brief"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Сводка</button>
   <button data-tab="hints"><svg class="i" viewBox="0 0 24 24"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z"/></svg>Подсказки</button>
+  <button data-tab="core"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>Голос</button>
   <button data-tab="settings"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Настройки</button>
 </nav>
 <div class="hud" id="hud"></div>
@@ -281,13 +308,14 @@ let hudT; function hud(t, ms = 1600) { const h = $("#hud"); h.textContent = t; h
 const get = (o, k) => k.split(".").reduce((a, x) => a == null ? a : a[x], o);
 const nest = (k, v) => k.split(".").reverse().reduce((acc, x) => ({[x]: acc}), v);
 let S = {}, O = {};
-const TITLES = {home: "Джарвис", brief: "Сводка", hints: "Подсказки", settings: "Настройки"};
+const TITLES = {home: "Джарвис", brief: "Сводка", hints: "Подсказки", core: "Голос и мозг", settings: "Настройки"};
 
 $$(".tabbar button").forEach(b => b.onclick = () => {
   $$(".tabbar button").forEach(x => x.classList.toggle("on", x === b));
   $$("main section").forEach(s => s.classList.toggle("on", s.id === b.dataset.tab));
   $("#title").textContent = TITLES[b.dataset.tab]; scrollTo(0, 0);
   if (b.dataset.tab === "home") loadHome();
+  if (b.dataset.tab === "core") loadCore();
 });
 
 async function save(change) {
@@ -372,6 +400,100 @@ $("#testhints").onclick = async () => {
   hud("Смотрю…", 0);
   try { const r = await api("/api/test/hints", {}); hud([r.defrost, r.expiring].filter(Boolean).join("\n\n") || "Сейчас подсказывать нечего", 6000); } catch (e) { hud(e.message, 3000); }
 };
+
+// ---------------- Голос и мозг: настройки Home Assistant ----------------
+let C = null;
+async function loadCore() {
+  try {
+    C = await api("/api/core");
+    $("#sttsel").innerHTML = C.stt.map(p => `<option value="${esc(p.id)}" ${p.id === C.pipeline.stt_engine ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+    $("#satrows").innerHTML = C.satellites.map(satRow).join("") || `<div class="row"><div class="body s">Колонка не в сети</div></div>`;
+    $$("#satrows [data-ent]").forEach(el => el.onchange = async () => {
+      const v = el.type === "checkbox" ? el.checked : el.value;
+      try { await api("/api/core/entity", {entity_id: el.dataset.ent, value: v}); hud("Сохранено", 900); } catch (e) { hud("Ошибка: " + e.message, 3000); loadCore(); }
+    });
+    $$("#satrows input[type=range]").forEach(el => el.oninput = () => { const b = el.parentElement.querySelector("b"); if (b) b.textContent = el.value; });
+  } catch (e) { $("#satrows").innerHTML = `<div class="row"><div class="body s">${esc(e.message)}</div></div>`; }
+}
+function satRow(x) {
+  const name = esc(x.name.replace(/^Jarvis Salon\s*/, "") || x.name);
+  if (x.domain === "switch") return `<div class="row"><div class="body">${name}</div><input type="checkbox" class="sw" data-ent="${esc(x.entity_id)}" ${x.state === "on" ? "checked" : ""}></div>`;
+  if (x.domain === "select") return `<div class="row"><label class="k">${name}</label><select class="val" data-ent="${esc(x.entity_id)}">${(x.options || []).map(o => `<option ${o === x.state ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
+  return `<div class="row"><label class="k" style="max-width:45%">${name}</label><span class="rng" style="display:flex;flex:1;align-items:center;gap:8px"><input type="range" min="${x.min ?? 0}" max="${x.max ?? 1}" step="${x.step ?? 0.01}" value="${esc(x.state)}" data-ent="${esc(x.entity_id)}"><b style="min-width:40px;text-align:right;font-weight:500">${esc(x.state)}</b></span></div>`;
+}
+$("#sttsel").onchange = async e => {
+  try { const r = await api("/api/core/stt", {engine: e.target.value}); hud("Распознавание: " + r.stt_language, 1500); } catch (err) { hud("Ошибка: " + err.message, 3000); loadCore(); }
+};
+$("#testvoice2").onclick = () => $("#testvoice").click();
+
+const FLOW_TITLES = {voice: "Голос", brain: "Характер и мозг"};
+let flowKind = null, flowId = null, flowFields = [];
+$$("[data-flow]").forEach(r => r.onclick = () => openFlow(r.dataset.flow));
+async function openFlow(kind) {
+  hud("Открываю…", 0);
+  try { const step = await api("/api/core/flow/start", {kind}); flowKind = kind; $("#hud").classList.remove("show"); showStep(step); }
+  catch (e) { hud("Ошибка: " + e.message, 4000); }
+}
+function optList(sel) {
+  return (sel.options || []).map(o => typeof o === "object" ? {v: o.value, l: o.label ?? o.value} : {v: o, l: o});
+}
+function fieldHtml(f, i) {
+  const sel = f.selector || {}, kind = Object.keys(sel)[0] || f.type, cfg = sel[kind] || {};
+  const val = f.value ?? f.default;
+  const head = `<div class="fl"><span>${esc(f.label)}${f.required ? "" : ""}</span></div>`;
+  const hint = f.hint ? `<div class="fh">${esc(f.hint)}</div>` : "";
+  let body;
+  if (kind === "boolean") {
+    return `<div class="fld"><div class="ck"><span>${esc(f.label)}</span><input type="checkbox" class="sw" data-f="${i}" ${val ? "checked" : ""}></div>${hint}</div>`;
+  } else if (kind === "select" && cfg.multiple) {
+    const cur = Array.isArray(val) ? val : [];
+    body = optList(cfg).map(o => `<div class="ck"><span>${esc(o.l)}</span><input type="checkbox" class="sw" data-f="${i}" data-multi="${esc(o.v)}" ${cur.includes(o.v) ? "checked" : ""}></div>`).join("");
+  } else if (kind === "select") {
+    const list = optList(cfg); if (val != null && !list.some(o => o.v === val)) list.unshift({v: val, l: val});
+    body = `<select data-f="${i}">${list.map(o => `<option value="${esc(o.v)}" ${o.v === val ? "selected" : ""}>${esc(o.l)}</option>`).join("")}</select>`;
+  } else if (kind === "number" || kind === "integer" || kind === "float") {
+    const mn = cfg.min ?? 0, mx = cfg.max ?? 100, st = cfg.step ?? (kind === "integer" ? 1 : 0.01);
+    body = cfg.mode === "box" || mx - mn > 1000
+      ? `<input type="number" data-f="${i}" min="${mn}" max="${mx}" step="${st === "any" ? "any" : st}" value="${esc(val ?? "")}">`
+      : `<div class="rng"><input type="range" data-f="${i}" min="${mn}" max="${mx}" step="${st}" value="${esc(val ?? mn)}" oninput="this.nextElementSibling.textContent=this.value"><b>${esc(val ?? mn)}</b></div>`;
+  } else if (kind === "template" || (kind === "text" && cfg.multiline)) {
+    body = `<textarea data-f="${i}">${esc(val ?? "")}</textarea>`;
+  } else if (kind === "text" || kind === "string" || kind == null) {
+    body = `<input type="text" data-f="${i}" value="${esc(val ?? "")}">`;
+  } else {
+    body = `<input type="text" data-f="${i}" data-json="1" value="${esc(val == null ? "" : JSON.stringify(val))}">`;
+  }
+  return `<div class="fld">${head}${body}${hint}</div>`;
+}
+function showStep(step) {
+  if (step.type === "done") { closeFlow(); hud("Сохранено", 1200); loadCore(); return; }
+  if (step.type !== "form") { closeFlow(); hud("Не сохранено: " + (step.reason || step.type), 4000); return; }
+  flowId = step.flow_id; flowFields = step.fields;
+  let m = $("#flowmodal");
+  if (!m) { m = document.createElement("div"); m.id = "flowmodal"; m.className = "modal"; document.body.appendChild(m); }
+  const errs = Object.entries(step.errors || {}).map(([k, v]) => `<div class="err">${esc(k === "base" ? v : k + ": " + v)}</div>`).join("");
+  m.innerHTML = `<div class="sheet"><div class="grab"></div><div class="nav"><button class="link" id="fcancel">Отмена</button><b>${esc(FLOW_TITLES[flowKind] || "")}</b><button class="link" id="fsave">${step.step_id === "init" || step.step_id === "user" ? "Далее" : "Сохранить"}</button></div>${errs}${step.fields.map(fieldHtml).join("")}<div class="ftr">Изменения применяются в Home Assistant сразу после сохранения.</div></div>`;
+  $("#fcancel").onclick = async () => { const id = flowId; closeFlow(); if (id) api("/api/core/flow/abort", {flow_id: id}).catch(() => {}); };
+  $("#fsave").onclick = submitFlow;
+}
+function closeFlow() { const m = $("#flowmodal"); if (m) m.remove(); flowId = null; }
+async function submitFlow() {
+  const data = {};
+  flowFields.forEach((f, i) => {
+    const els = $$(`[data-f="${i}"]`, $("#flowmodal")); if (!els.length) return;
+    const sel = f.selector || {}, kind = Object.keys(sel)[0] || f.type;
+    if (els[0].dataset.multi !== undefined) { data[f.name] = els.filter(e => e.checked).map(e => e.dataset.multi); return; }
+    const el = els[0];
+    if (el.type === "checkbox") data[f.name] = el.checked;
+    else if (kind === "number" || kind === "float") { if (el.value !== "") data[f.name] = parseFloat(el.value); }
+    else if (kind === "integer") { if (el.value !== "") data[f.name] = parseInt(el.value, 10); }
+    else if (el.dataset.json) { if (el.value !== "") { try { data[f.name] = JSON.parse(el.value); } catch { data[f.name] = el.value; } } }
+    else if (el.value !== "" || f.required) data[f.name] = el.value;
+  });
+  hud("Сохраняю…", 0);
+  try { const step = await api("/api/core/flow/step", {flow_id: flowId, data}); $("#hud").classList.remove("show"); showStep(step); }
+  catch (e) { hud("Ошибка: " + e.message, 5000); }
+}
 loadSettings().catch(e => hud(e.message, 4000));
 loadHome();
 </script>

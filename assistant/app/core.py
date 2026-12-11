@@ -1,0 +1,212 @@
+"""Jarvis's own Home Assistant settings, editable from the app: voice (ElevenLabs options),
+character and model (the conversation agent's subentry), speech recognition (Assist pipeline)
+and the voice satellite's controls.
+
+Integration settings go through Home Assistant's own config flows (options flow and subentry
+reconfigure flow) over the REST API, exactly as the HA UI does, so HA validates every value.
+"""
+
+import json
+import logging
+import os
+import urllib.error
+import urllib.request
+
+log = logging.getLogger("core")
+
+REST = os.environ.get("HA_REST", "http://supervisor/core/api")
+
+# Russian names for the fields the flows return (HA's REST API carries no translations).
+LABELS = {
+    # ElevenLabs
+    "model": "Модель озвучки", "voice": "Голос", "stt_model": "Модель распознавания",
+    "stt_auto_language": "Определять язык сам", "configure_voice": "Тонкая настройка голоса",
+    "stability": "Стабильность", "similarity": "Похожесть на оригинал", "style": "Выразительность",
+    "use_speaker_boost": "Усиление голоса", "speed": "Темп речи",
+    "apply_text_normalization": "Нормализация текста",
+    # Claude
+    "prompt": "Инструкции (характер)", "llm_hass_api": "Доступ к дому", "recommended": "Рекомендованные настройки",
+    "chat_model": "Модель Claude", "prompt_caching": "Кэширование", "max_tokens": "Длина ответа (токены)",
+    "temperature": "Температура (фантазия)", "thinking_budget": "Бюджет размышлений",
+    "thinking_effort": "Глубина размышлений", "web_search": "Поиск в интернете",
+    "web_search_max_uses": "Поисков за ответ", "user_location": "Учитывать местоположение",
+    "code_execution": "Выполнение кода", "web_fetch": "Чтение страниц",
+}
+HINTS = {
+    "speed": "1 — обычно, меньше — медленнее, больше — быстрее",
+    "stability": "выше — ровнее, ниже — живее и непредсказуемее",
+    "style": "0 — спокойно, выше — эмоциональнее (и медленнее синтез)",
+    "temperature": "0 — строго и предсказуемо, 1 — свободнее",
+    "model": "Flash — быстрее всех; v3 — живее, но с задержкой",
+    "configure_voice": "откроет второй шаг: темп, стабильность, выразительность",
+    "recommended": "выключите, чтобы выбрать модель и тонкие настройки",
+}
+
+
+class Core:
+    def __init__(self, ha):
+        self.ha = ha
+        self.flows = {}  # flow_id -> kind
+
+    # ------------------------------------------------------------------ REST
+    def rest(self, method, path, body=None, timeout=60):
+        token = getattr(self.ha, "token", "") or os.environ.get("SUPERVISOR_TOKEN", "")
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(REST + path, data=data, method=method,
+                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+                raw = resp.read()
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode(errors="replace")[:300]
+            raise RuntimeError(f"HA {exc.code}: {detail}") from exc
+        return json.loads(raw) if raw else {}
+
+    # ------------------------------------------------------------- lookups
+    def pipeline(self):
+        res = self.ha.request({"type": "assist_pipeline/pipeline/list"})
+        pid = res.get("preferred_pipeline")
+        pipes = res.get("pipelines", [])
+        return next((p for p in pipes if p.get("id") == pid), pipes[0] if pipes else None)
+
+    def entries(self, domain):
+        return self.ha.request({"type": "config_entries/get", "domain": domain})
+
+    def voice_entry(self):
+        pipe = self.pipeline() or {}
+        tts = pipe.get("tts_engine") or ""
+        if tts.startswith("tts."):
+            reg = self.ha.request({"type": "config/entity_registry/get", "entity_id": tts})
+            if reg.get("config_entry_id"):
+                return reg["config_entry_id"]
+        found = self.entries("elevenlabs")
+        return found[0]["entry_id"] if found else None
+
+    def brain_target(self):
+        """(entry_id, subentry_type, subentry_id) of the conversation agent the pipeline uses."""
+        pipe = self.pipeline() or {}
+        agent = pipe.get("conversation_engine") or ""
+        if agent.startswith("conversation."):
+            reg = self.ha.request({"type": "config/entity_registry/get", "entity_id": agent})
+            if reg.get("config_entry_id") and reg.get("config_subentry_id"):
+                return reg["config_entry_id"], "conversation", reg["config_subentry_id"]
+        raise RuntimeError(f"не нашёл настройки агента {agent or '(нет)'}")
+
+    def satellites(self):
+        """Controls of the voice satellites (select / number / switch) that are online."""
+        reg = self.ha.request({"type": "config/entity_registry/list"})
+        devices = {e["device_id"] for e in reg if e["entity_id"].startswith("assist_satellite.") and e.get("device_id")}
+        sts = {s["entity_id"]: s for s in self.ha.request({"type": "get_states"})}
+        out = []
+        for e in reg:
+            eid = e["entity_id"]
+            if e.get("device_id") not in devices or e.get("disabled_by") or e.get("entity_category") == "diagnostic":
+                continue
+            domain = eid.split(".")[0]
+            st = sts.get(eid)
+            if domain not in ("select", "number", "switch") or not st or st["state"] in ("unavailable", "unknown"):
+                continue
+            a = st["attributes"]
+            out.append({"entity_id": eid, "domain": domain, "name": a.get("friendly_name") or eid, "state": st["state"],
+                        "options": a.get("options"), "min": a.get("min"), "max": a.get("max"), "step": a.get("step"),
+                        "unit": a.get("unit_of_measurement")})
+        out.sort(key=lambda x: ({"select": 0, "number": 1, "switch": 2}[x["domain"]], x["name"]))
+        return out
+
+    # ------------------------------------------------------------- overview
+    def overview(self):
+        pipe = self.pipeline() or {}
+        stt = self.ha.request({"type": "stt/engine/list", "language": (pipe.get("language") or "ru")}).get("providers", [])
+        sts = {s["entity_id"]: s["attributes"].get("friendly_name") for s in self.ha.request({"type": "get_states"})}
+        return {
+            "pipeline": {"id": pipe.get("id"), "name": pipe.get("name"), "stt_engine": pipe.get("stt_engine"),
+                         "stt_language": pipe.get("stt_language"), "tts_voice": pipe.get("tts_voice"),
+                         "conversation_engine": pipe.get("conversation_engine")},
+            "stt": [{"id": p["engine_id"], "name": sts.get(p["engine_id"]) or p["engine_id"],
+                     "languages": p.get("supported_languages", [])} for p in stt],
+            "satellites": self.satellites(),
+        }
+
+    def set_stt(self, engine):
+        pipe = self.pipeline()
+        if not pipe:
+            raise RuntimeError("нет пайплайна")
+        lang_base = (pipe.get("language") or "ru").split("-")[0]
+        providers = self.ha.request({"type": "stt/engine/list", "language": pipe.get("language") or "ru"}).get("providers", [])
+        prov = next((p for p in providers if p["engine_id"] == engine), None)
+        if not prov:
+            raise RuntimeError("этот движок не знает языка пайплайна")
+        langs = prov.get("supported_languages") or []
+        lang = next((x for x in langs if x.split("-")[0] == lang_base), langs[0] if langs else lang_base)
+        keys = ("conversation_engine", "conversation_language", "language", "name", "stt_engine", "stt_language",
+                "tts_engine", "tts_language", "tts_voice", "wake_word_entity", "wake_word_id", "prefer_local_intents")
+        payload = {k: pipe.get(k) for k in keys if k in pipe}
+        payload.update({"stt_engine": engine, "stt_language": lang})
+        self.ha.request({"type": "assist_pipeline/pipeline/update", "pipeline_id": pipe["id"], **payload})
+        return {"stt_engine": engine, "stt_language": lang}
+
+    def set_entity(self, entity_id, value):
+        domain = entity_id.split(".")[0]
+        if domain == "select":
+            self.ha.call_service("select", "select_option", {"option": value}, {"entity_id": entity_id})
+        elif domain == "number":
+            self.ha.call_service("number", "set_value", {"value": float(value)}, {"entity_id": entity_id})
+        elif domain == "switch":
+            self.ha.call_service("switch", "turn_on" if value in (True, "on", "true", 1) else "turn_off", None,
+                                 {"entity_id": entity_id})
+        else:
+            raise RuntimeError("этим не управляю")
+        return {"ok": True}
+
+    # ---------------------------------------------------------------- flows
+    def _shape(self, kind, step):
+        typ = step.get("type")
+        if typ == "form":
+            self.flows[step["flow_id"]] = kind
+            fields = []
+            for f in step.get("data_schema") or []:
+                name = f.get("name")
+                cur = (f.get("description") or {}).get("suggested_value", f.get("default"))
+                fields.append({"name": name, "label": LABELS.get(name, name), "hint": HINTS.get(name, ""),
+                               "required": bool(f.get("required")), "selector": f.get("selector"),
+                               "type": f.get("type"), "value": cur, "default": f.get("default")})
+            return {"type": "form", "flow_id": step["flow_id"], "step_id": step.get("step_id"),
+                    "fields": fields, "errors": step.get("errors") or {}}
+        if typ in ("create_entry", "abort"):
+            self.flows.pop(step.get("flow_id"), None)
+            ok = typ == "create_entry" or step.get("reason") in ("reconfigure_successful",)
+            return {"type": "done" if ok else "abort", "reason": step.get("reason")}
+        return {"type": typ or "unknown", "raw": step}
+
+    def flow_start(self, kind):
+        if kind == "voice":
+            entry = self.voice_entry()
+            if not entry:
+                raise RuntimeError("ElevenLabs не подключён")
+            step = self.rest("POST", "/config/config_entries/options/flow", {"handler": entry, "show_advanced_options": True})
+        elif kind == "brain":
+            entry, stype, sub = self.brain_target()
+            step = self.rest("POST", "/config/config_entries/subentries/flow",
+                             {"handler": [entry, stype], "show_advanced_options": True, "source": "reconfigure",
+                              "subentry_id": sub})
+        else:
+            raise RuntimeError("неизвестная настройка")
+        return self._shape(kind, step)
+
+    def _base(self, kind):
+        return "/config/config_entries/options/flow/" if kind == "voice" else "/config/config_entries/subentries/flow/"
+
+    def flow_step(self, flow_id, data):
+        kind = self.flows.get(flow_id)
+        if not kind:
+            raise RuntimeError("форма устарела, откройте заново")
+        return self._shape(kind, self.rest("POST", self._base(kind) + flow_id, data or {}))
+
+    def flow_abort(self, flow_id):
+        kind = self.flows.pop(flow_id, None)
+        if kind:
+            try:
+                self.rest("DELETE", self._base(kind) + flow_id)
+            except Exception as exc:  # pylint: disable=broad-except
+                log.info("abort %s: %s", flow_id, exc)
+        return {"ok": True}

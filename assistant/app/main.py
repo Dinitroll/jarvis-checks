@@ -18,6 +18,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from core import Core
 from ha import HAClient
 
 os.environ.setdefault("TZ", "Asia/Jerusalem")
@@ -38,6 +39,7 @@ AVATAR_PUBLIC = os.environ.get("AVATAR_URL",
                                "https://raw.githubusercontent.com/Dinitroll/jarvis-checks/main/assistant/app/static/avatar.jpg")
 
 HA = None
+CORE = None
 _lock = threading.Lock()
 _waiters = {}
 _state = {"avatar_ok": None, "last": {}}
@@ -894,6 +896,9 @@ class Handler(BaseHTTPRequestHandler):
                                         "quiet": quiet_now(), "last": _state["last"], "sent": meta()})
             if path == "/api/history":
                 return self._send(200, history())
+            if path == "/api/core":
+                need_ha()
+                return self._send(200, CORE.overview())
             return self._send(404, {"error": "not found"})
         except Exception as exc:  # pylint: disable=broad-except
             log.exception("GET %s", path)
@@ -926,6 +931,18 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/where":
                 where = whereabouts(body.get("user_id"))
                 return self._send(200, {"where": where, "text": place_text(get_settings(), where)})
+            if path.startswith("/api/core/"):
+                need_ha()
+                if path == "/api/core/stt":
+                    return self._send(200, CORE.set_stt(body.get("engine")))
+                if path == "/api/core/entity":
+                    return self._send(200, CORE.set_entity(body.get("entity_id"), body.get("value")))
+                if path == "/api/core/flow/start":
+                    return self._send(200, CORE.flow_start(body.get("kind")))
+                if path == "/api/core/flow/step":
+                    return self._send(200, CORE.flow_step(body.get("flow_id"), body.get("data")))
+                if path == "/api/core/flow/abort":
+                    return self._send(200, CORE.flow_abort(body.get("flow_id")))
             if path == "/api/history/clear":
                 _write_json(os.path.join(DATA_DIR, "history.json"), [])
                 return self._send(200, {"ok": True})
@@ -936,7 +953,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global HA  # pylint: disable=global-statement
+    global HA, CORE  # pylint: disable=global-statement
     os.makedirs(DATA_DIR, exist_ok=True)
     token = os.environ.get("SUPERVISOR_TOKEN")
     if not token:
@@ -948,6 +965,7 @@ def main():
     if token:
         HA = HAClient(token, on_event=on_event,
                       event_type=["jarvis_request", "jarvis_food_response", "jarvis_checks_response"])
+        CORE = Core(HA)
         threading.Thread(target=HA.run_forever, daemon=True).start()
         threading.Thread(target=scheduler, daemon=True).start()
     else:
