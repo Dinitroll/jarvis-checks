@@ -54,7 +54,7 @@ DEFAULT_SETTINGS = {
         "expiring": {"enabled": True, "time": "18:00"},
     },
     "voice": {"tts": "", "speaker": "", "volume": 0.5, "quiet_from": "22:30", "quiet_to": "07:00",
-              "listen_phrase": "Слушаю."},
+              "listen_phrase": "Слушаю. | Я здесь. | Да? | На связи."},
     "notify": {"phones": [], "avatar": True},
     "smart": {"entity": "", "send_links": True, "home": "", "avoid": "Wolt", "prefer": ""},
     "weather": "",
@@ -752,15 +752,25 @@ def _safe(fn):
 
 
 def ensure_voice_clips(force=False):
-    text = (get_settings()["voice"].get("listen_phrase") or "Слушаю.").strip()
-    try:
-        with open(os.path.join(VOICE_DIR, "listen.txt"), encoding="utf-8") as fh:
-            same = fh.read() == text
-    except OSError:
-        same = False
-    if same and not force and os.path.exists(os.path.join(VOICE_DIR, "listen.mp3")):
-        return "/local/jarvis/voice/listen.mp3"
-    return make_voice_clip("listen", text)
+    """Phrases Jarvis says after the wake word: several, separated by | in settings; one is picked at random."""
+    raw = get_settings()["voice"].get("listen_phrase") or ""
+    phrases = [p.strip() for p in re.split(r"[|\n]", raw) if p.strip()] or ["Слушаю."]
+    phrases = phrases[:8]
+    names = []
+    for i, text in enumerate(phrases, 1):
+        name = f"listen_{i}"
+        try:
+            with open(os.path.join(VOICE_DIR, name + ".txt"), encoding="utf-8") as fh:
+                same = fh.read() == text
+        except OSError:
+            same = False
+        if force or not same or not os.path.exists(os.path.join(VOICE_DIR, name + ".mp3")):
+            make_voice_clip(name, text)
+        names.append(name + ".mp3")
+    os.makedirs(VOICE_DIR, exist_ok=True)
+    with open(os.path.join(VOICE_DIR, "list.txt"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(names) + "\n")
+    return ["/local/jarvis/voice/" + n for n in names]
 
 
 # --------------------------------------------------------------------------
