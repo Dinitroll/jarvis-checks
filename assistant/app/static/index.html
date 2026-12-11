@@ -408,7 +408,15 @@ async function loadCore() {
   try {
     C = await api("/api/core");
     $("#sttsel").innerHTML = C.stt.map(p => `<option value="${esc(p.id)}" ${p.id === C.pipeline.stt_engine ? "selected" : ""}>${esc(p.name)}</option>`).join("");
-    $("#satrows").innerHTML = C.satellites.filter(x => !/timer_ringing/.test(x.entity_id)).map(satRow).join("") || `<div class="row"><div class="body s">Колонка не в сети</div></div>`;
+    // Our own «Джарвис» model sits in a wake word slot; one switch turns it on and off
+    const jw = C.satellites.find(x => x.domain === "select" && (x.options || []).some(o => /Джарвис/.test(o)));
+    const jwOpt = jw && jw.options.find(o => /Джарвис/.test(o));
+    const jwRow = jw ? `<div class="row"><div class="body">Отзываться на «Джарвис»<div class="s">своя модель; «Hey Jarvis» работает всегда</div></div><input type="checkbox" class="sw" id="jwsw" ${jw.state === jwOpt ? "checked" : ""}></div>` : "";
+    $("#satrows").innerHTML = jwRow + (C.satellites.filter(x => !/timer_ringing/.test(x.entity_id)).map(satRow).join("") || `<div class="row"><div class="body s">Колонка не в сети</div></div>`);
+    if (jw) $("#jwsw").onchange = async e => {
+      try { await api("/api/core/entity", {entity_id: jw.entity_id, value: e.target.checked ? jwOpt : "no_wake_word"}); hud(e.target.checked ? "«Джарвис» включён" : "«Джарвис» выключен", 1200); loadCore(); }
+      catch (err) { hud("Ошибка: " + err.message, 3000); loadCore(); }
+    };
     $$("#satrows [data-ent]").forEach(el => el.onchange = async () => {
       const v = el.type === "checkbox" ? el.checked : el.value;
       try { await api("/api/core/entity", {entity_id: el.dataset.ent, value: v}); hud("Сохранено", 900); } catch (e) { hud("Ошибка: " + e.message, 3000); loadCore(); }
