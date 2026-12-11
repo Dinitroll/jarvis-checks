@@ -719,10 +719,17 @@ def make_voice_clip(name, text):
     res = HA.request({"type": "media_source/resolve_media",
                       "media_content_id": f"media-source://tts/{engine}?" + urllib.parse.urlencode(query)}, timeout=60)
     url = res["url"]
-    token = os.environ.get("SUPERVISOR_TOKEN", "")
-    req = urllib.request.Request("http://supervisor/core" + url, headers={"Authorization": f"Bearer {token}"})
-    with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
-        data = resp.read()
+    data, errors = None, []
+    token = getattr(HA, "token", "") or os.environ.get("SUPERVISOR_TOKEN", "")
+    for base, headers in (("http://homeassistant:8123", {}), ("http://supervisor/core", {"Authorization": f"Bearer {token}"})):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(base + url, headers=headers), timeout=60) as resp:  # noqa: S310
+                data = resp.read()
+                break
+        except Exception as exc:  # pylint: disable=broad-except
+            errors.append(f"{base}: {exc}")
+    if data is None:
+        raise RuntimeError("; ".join(errors))
     if len(data) < 500:
         raise RuntimeError("озвучка пустая")
     os.makedirs(VOICE_DIR, exist_ok=True)
