@@ -210,3 +210,24 @@ class Core:
             except Exception as exc:  # pylint: disable=broad-except
                 log.info("abort %s: %s", flow_id, exc)
         return {"ok": True}
+
+    # -------------------------------------------------------------- preview
+    def preview(self, voice=None, model=None, text=None):
+        """Synthesize a sample with the given voice and return (bytes, content type)."""
+        pipe = self.pipeline() or {}
+        engine = pipe.get("tts_engine") or "tts.elevenlabs_text_to_speech"
+        text = (text or "Добрый вечер, сэр. Все системы в норме. Чем могу помочь?")[:300]
+        opts = {k: v for k, v in (("voice", voice), ("model", model)) if v}
+        body = {"engine_id": engine, "message": text, "language": pipe.get("tts_language") or "ru", "options": opts}
+        try:
+            url = self.rest("POST", "/tts_get_url", body)["path"]
+        except RuntimeError:
+            body["options"] = {k: v for k, v in opts.items() if k == "voice"}
+            url = self.rest("POST", "/tts_get_url", body)["path"]
+        token = getattr(self.ha, "token", "") or os.environ.get("SUPERVISOR_TOKEN", "")
+        req = urllib.request.Request(REST.removesuffix("/api") + url, headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
+            data, ctype = resp.read(), resp.headers.get("Content-Type") or "audio/mpeg"
+        if len(data) < 500:
+            raise RuntimeError("озвучка пустая")
+        return data, ctype

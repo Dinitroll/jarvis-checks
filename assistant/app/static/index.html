@@ -482,6 +482,24 @@ function showStep(step) {
   m.innerHTML = `<div class="sheet"><div class="grab"></div><div class="nav"><button class="link" id="fcancel">Отмена</button><b>${esc(FLOW_TITLES[flowKind] || "")}</b><button class="link" id="fsave">${step.step_id === "init" || step.step_id === "user" ? "Далее" : "Сохранить"}</button></div>${errs}${step.fields.map(fieldHtml).join("")}<div class="ftr">Изменения применяются в Home Assistant сразу после сохранения.</div></div>`;
   $("#fcancel").onclick = async () => { const id = flowId; closeFlow(); if (id) api("/api/core/flow/abort", {flow_id: id}).catch(() => {}); };
   $("#fsave").onclick = submitFlow;
+  const vi = step.fields.findIndex(f => f.name === "voice");
+  if (flowKind === "voice" && vi >= 0) {
+    const sel = $(`[data-f="${vi}"]`, m), btn = document.createElement("button");
+    btn.className = "btn plain"; btn.style.marginTop = "8px"; btn.style.width = "100%"; btn.textContent = "▶ Прослушать голос";
+    sel.after(btn);
+    btn.onclick = () => previewVoice(sel.value, (($(`[data-f="${step.fields.findIndex(f => f.name === "model")}"]`, m)) || {}).value, btn);
+  }
+}
+let previewAudio;
+async function previewVoice(voice, model, btn) {
+  btn.disabled = true; btn.textContent = "Озвучиваю…";
+  try {
+    const r = await fetch("api/core/preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({voice, model})});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+    if (previewAudio) previewAudio.pause();
+    previewAudio = new Audio(URL.createObjectURL(await r.blob())); await previewAudio.play();
+  } catch (e) { hud("Ошибка: " + e.message, 4000); }
+  btn.disabled = false; btn.textContent = "▶ Прослушать голос";
 }
 function closeFlow() { const m = $("#flowmodal"); if (m) m.remove(); flowId = null; }
 async function submitFlow() {
