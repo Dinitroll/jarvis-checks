@@ -53,7 +53,8 @@ DEFAULT_SETTINGS = {
         "defrost": {"enabled": True, "time": "20:00"},
         "expiring": {"enabled": True, "time": "18:00"},
     },
-    "voice": {"tts": "", "speaker": "", "volume": 0.5, "quiet_from": "22:30", "quiet_to": "07:00"},
+    "voice": {"tts": "", "speaker": "", "volume": 0.5, "quiet_from": "22:30", "quiet_to": "07:00",
+              "listen_phrase": "Слушаю."},
     "notify": {"phones": [], "avatar": True},
     "smart": {"entity": "", "send_links": True, "home": "", "avoid": "Wolt", "prefer": ""},
     "weather": "",
@@ -686,6 +687,76 @@ def on_event(event_type, data):
 
 
 # --------------------------------------------------------------------------
+# Voice clips for the satellites ("Слушаю." after the wake word)
+# --------------------------------------------------------------------------
+# Saved to /config/www/jarvis/voice/, which Home Assistant serves without a login at
+# http://<ha>:8123/local/jarvis/voice/<name>.mp3, so satellites can fetch them.
+
+VOICE_DIR = os.path.join(CONFIG_ROOT, "www", "jarvis", "voice")
+
+
+def _pipeline_voice():
+    """TTS engine and voice of the preferred Assist pipeline, so clips sound like Jarvis's answers."""
+    try:
+        res = HA.request({"type": "assist_pipeline/pipeline/list"})
+        pid = res.get("preferred_pipeline")
+        for p in res.get("pipelines", []):
+            if p.get("id") == pid:
+                return p.get("tts_engine"), p.get("tts_voice"), p.get("tts_language") or "ru"
+    except Exception as exc:  # pylint: disable=broad-except
+        log.warning("pipeline voice: %s", exc)
+    return None, None, "ru"
+
+
+def make_voice_clip(name, text):
+    engine, voice, lang = _pipeline_voice()
+    engine = engine or get_settings()["voice"].get("tts") or next((t["id"] for t in entities()["tts"]), None)
+    if not engine:
+        raise RuntimeError("нет движка озвучки")
+    query = {"message": text, "language": lang}
+    if voice:
+        query["voice"] = voice
+    res = HA.request({"type": "media_source/resolve_media",
+                      "media_content_id": f"media-source://tts/{engine}?" + urllib.parse.urlencode(query)}, timeout=60)
+    url = res["url"]
+    token = os.environ.get("SUPERVISOR_TOKEN", "")
+    req = urllib.request.Request("http://supervisor/core" + url, headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
+        data = resp.read()
+    if len(data) < 500:
+        raise RuntimeError("озвучка пустая")
+    os.makedirs(VOICE_DIR, exist_ok=True)
+    ext = os.path.splitext(urllib.parse.urlparse(url).path)[1] or ".mp3"
+    target = os.path.join(VOICE_DIR, name + ext)
+    with open(target + ".tmp", "wb") as fh:
+        fh.write(data)
+    os.replace(target + ".tmp", target)
+    with open(os.path.join(VOICE_DIR, name + ".txt"), "w", encoding="utf-8") as fh:
+        fh.write(text)
+    log.info("voice clip %s: %s (%d bytes)", name, text, len(data))
+    return "/local/jarvis/voice/" + name + ext
+
+
+def _safe(fn):
+    try:
+        fn()
+    except Exception as exc:  # pylint: disable=broad-except
+        log.warning("%s: %s", getattr(fn, "__name__", "task"), exc)
+
+
+def ensure_voice_clips(force=False):
+    text = (get_settings()["voice"].get("listen_phrase") or "Слушаю.").strip()
+    try:
+        with open(os.path.join(VOICE_DIR, "listen.txt"), encoding="utf-8") as fh:
+            same = fh.read() == text
+    except OSError:
+        same = False
+    if same and not force and os.path.exists(os.path.join(VOICE_DIR, "listen.mp3")):
+        return "/local/jarvis/voice/listen.mp3"
+    return make_voice_clip("listen", text)
+
+
+# --------------------------------------------------------------------------
 # Avatar for notifications and the scheduler
 # --------------------------------------------------------------------------
 
@@ -736,6 +807,10 @@ def scheduler():
                 if time.time() - checked > 3600:
                     checked = time.time()
                     install_avatar()
+                    try:
+                        ensure_voice_clips()
+                    except Exception as exc:  # pylint: disable=broad-except
+                        log.warning("voice clips: %s", exc)
                 settings = get_settings()
                 now = datetime.datetime.now()
                 today = now.date()
@@ -812,7 +887,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self._body()
             if path == "/api/settings":
-                return self._send(200, save_settings(body))
+                saved = save_settings(body)
+                threading.Thread(target=lambda: _safe(ensure_voice_clips), daemon=True).start()
+                return self._send(200, saved)
+            if path == "/api/voice/clips":
+                return self._send(200, {"listen": ensure_voice_clips(force=True)})
             if path == "/api/test/briefing":
                 return self._send(200, run_briefing(body.get("channels"), force_voice=True))
             if path == "/api/test/voice":
