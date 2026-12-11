@@ -32,6 +32,10 @@ SHARED = os.path.join(MEDIA_ROOT, "jarvis", "shared.json")
 PORT = int(os.environ.get("PORT", "8099"))
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 AVATAR_LOCAL = "/local/jarvis/avatar.jpg"
+# iPhone fetches notification pictures in the background, where the home (Tailscale) address may not open;
+# the public copy in the app's own repository always does.
+AVATAR_PUBLIC = os.environ.get("AVATAR_URL",
+                               "https://raw.githubusercontent.com/Dinitroll/jarvis-checks/main/assistant/app/static/avatar.jpg")
 
 HA = None
 _lock = threading.Lock()
@@ -129,7 +133,7 @@ def write_shared():
     settings = get_settings()
     smart = settings["smart"].get("entity") or "ai_task.dzharvis_dumaet"
     _write_json(SHARED, {
-        "avatar_url": AVATAR_LOCAL if settings["notify"].get("avatar") and _state.get("avatar_ok") else "",
+        "avatar_url": AVATAR_PUBLIC if settings["notify"].get("avatar") else "",
         "smart_entities": [smart],
         "phones": settings["notify"].get("phones") or [],
     })
@@ -260,8 +264,8 @@ def push(title, message, links=None, phones=None):
     settings = get_settings()
     targets = phones or settings["notify"].get("phones") or [p["id"] for p in entities()["phones"]]
     data = {"url": ingress_url(), "clickAction": ingress_url(), "group": "jarvis"}
-    if settings["notify"].get("avatar") and _state.get("avatar_ok"):
-        data["image"] = AVATAR_LOCAL
+    if settings["notify"].get("avatar"):
+        data["image"] = AVATAR_PUBLIC
     if links:
         data["actions"] = [{"action": "URI", "title": (l.get("title") or "Открыть")[:40], "uri": l["url"]}
                            for l in links[:3] if str(l.get("url", "")).startswith("http")]

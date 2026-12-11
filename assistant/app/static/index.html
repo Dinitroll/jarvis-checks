@@ -223,7 +223,7 @@
     <div class="group">
       <div class="row"><div class="body">Фото Джарвиса в уведомлениях</div><input type="checkbox" class="sw" data-k="notify.avatar"></div>
     </div>
-    <div class="ftr" id="avhint">Иконка рядом с уведомлением в iPhone всегда от приложения Home Assistant — это ограничение iOS. Фото Джарвиса приходит картинкой в самом уведомлении.</div>
+    <div class="ftr" id="avhint">Иконка рядом с уведомлением в iPhone всегда от приложения Home Assistant — это ограничение iOS. Фото Джарвиса приходит картинкой внутри уведомления — нажмите и подержите или потяните вниз, чтобы увидеть.</div>
     <div class="hdr">На какие телефоны</div>
     <div class="group" id="phones"></div>
     <div class="ftr">Ничего не выбрано — на все.</div>
@@ -344,7 +344,7 @@ async function loadHome() {
     const [st, hist] = await Promise.all([api("/api/status"), api("/api/history")]);
     const rows = [
       [st.smart_ok, "Умная модель с поиском", st.smart_ok ? st.smart : "не найдена — сложные задачи решает обычная"],
-      [st.avatar_ok, "Фото в уведомлениях", st.avatar_ok ? "работает" : "нужен один перезапуск Home Assistant"],
+      [true, "Фото в уведомлениях", "видно, если раскрыть уведомление"],
       [true, "Утренняя сводка", st.sent.sent_briefing ? "последняя: " + st.sent.sent_briefing : "ещё не присылал"],
     ];
     $("#status").innerHTML = rows.map(([ok, t, s]) => `<div class="row"><span class="dot ${ok ? "ok" : "no"}"></span><div class="body"><div class="t">${esc(t)}</div><div class="s">${esc(s)}</div></div></div>`).join("");
