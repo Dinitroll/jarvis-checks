@@ -30,6 +30,7 @@ dzharvis_podumat:
       action: think
       task: '{{ task }}'
       context: '{{ context | default('''') }}'
+      user_id: '{{ context.user_id }}'
       request_id: '{{ rid }}'
   - wait_for_trigger:
     - trigger: event

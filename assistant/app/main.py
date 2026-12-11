@@ -486,7 +486,8 @@ def hint_expiring(dry=False):
 # Think hard: the smarter model with web search
 # --------------------------------------------------------------------------
 
-THINK_PROMPT = """Ты — «мозг» голосового помощника Джарвис. Семья живёт в Израиле ({home}), говорит по-русски, сейчас {now}.
+THINK_PROMPT = """Ты — «мозг» голосового помощника Джарвис. Семья живёт в Израиле, говорит по-русски, сейчас {now}.
+Где семья: {place}
 Джарвис (быстрая модель) передал тебе задачу, которая требует поиска в интернете, сравнения или планирования:
 заказ еды, ресторан и бронь столика, такси, билеты на самолёт, гостиницы, отпуск, концерты и стендап,
 сравнение цен, сложные вопросы.
@@ -504,7 +505,10 @@ THINK_PROMPT = """Ты — «мозг» голосового помощника 
   для столиков; Gett или Yango для такси; Booking, сайты авиакомпаний, Kiwi, Skyscanner, Eventim, Leaan для билетов);
 - если для решения не хватает данных (город, дата, сколько человек, бюджет, какие роллы) — дай 2–4 варианта
   и сформулируй один короткий вопрос;
-- если смотришь меню — назови 3–6 позиций с ценами, чтобы можно было выбрать голосом.
+- если смотришь меню — назови 3–6 позиций с ценами, чтобы можно было выбрать голосом;
+- адрес для доставки, такси или «рядом»: если в «что уже обсудили» адрес подтверждён — бери его. Иначе:
+  спрашивающий дома — домашний адрес; спрашивающий НЕ дома — ищи рядом с тем, где он сейчас, и в question спроси:
+  «Вы сейчас не дома — заказать на <текущий адрес>? Или куда?» (адрес назови словами: улица и город).
 
 Ответь ТОЛЬКО JSON без пояснений:
 {{"say": "что Джарвис скажет вслух: 1–4 коротких предложения по-русски, без ссылок и без markdown",
@@ -513,23 +517,103 @@ THINK_PROMPT = """Ты — «мозг» голосового помощника 
 "question": "уточняющий вопрос или пустая строка"}}"""
 
 
-def home_place(settings):
-    """Where home is: the city from settings, otherwise HA's home coordinates (web search has no location for Israel)."""
-    if settings["smart"].get("home"):
-        return "дом: " + settings["smart"]["home"]
+_geo_cache = {}
+
+
+def reverse_geocode(lat, lon):
+    """Street address for coordinates (OpenStreetMap), cached; '' when offline."""
+    key = (round(lat, 4), round(lon, 4))
+    if key in _geo_cache:
+        return _geo_cache[key]
+    url = ("https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=ru,he"
+           f"&lat={lat}&lon={lon}")
     try:
-        cfg = HA.request({"type": "get_config"})
-        return f"координаты дома {cfg.get('latitude'):.3f}, {cfg.get('longitude'):.3f} — определи город сам"
-    except Exception:  # pylint: disable=broad-except
-        return "город уточни у семьи"
+        req = urllib.request.Request(url, headers={"User-Agent": "jarvis-home-assistant-app/0.1"})
+        with urllib.request.urlopen(req, timeout=8) as resp:  # noqa: S310
+            data = json.loads(resp.read())
+        a = data.get("address") or {}
+        street = " ".join(x for x in (a.get("road"), a.get("house_number")) if x)
+        city = a.get("city") or a.get("town") or a.get("village") or a.get("municipality") or ""
+        text = ", ".join(x for x in (street, city) if x) or data.get("display_name", "")
+    except Exception as exc:  # pylint: disable=broad-except
+        log.info("geocode: %s", exc)
+        text = ""
+    _geo_cache[key] = text
+    return text
 
 
-def think(task, context="", send_links=None):
+def _distance_km(a_lat, a_lon, b_lat, b_lon):
+    import math  # pylint: disable=import-outside-toplevel
+    dlat, dlon = math.radians(b_lat - a_lat), math.radians(b_lon - a_lon)
+    h = math.sin(dlat / 2) ** 2 + math.cos(math.radians(a_lat)) * math.cos(math.radians(b_lat)) * math.sin(dlon / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(h))
+
+
+def whereabouts(user_id):
+    """Who is asking and where they are now: from their person entity and the phone's geocoded location."""
+    sts = {s["entity_id"]: s for s in states()}
+    home = sts.get("zone.home", {}).get("attributes", {})
+    person = next((s for s in sts.values() if s["entity_id"].startswith("person.")
+                   and user_id and s["attributes"].get("user_id") == user_id), None)
+    out = {"home_lat": home.get("latitude"), "home_lon": home.get("longitude")}
+    if not person:
+        out["who"] = None
+        return out
+    attrs = person["attributes"]
+    out.update(who=attrs.get("friendly_name"), at_home=person["state"] == "home", zone=person["state"])
+    lat, lon = attrs.get("latitude"), attrs.get("longitude")
+    if lat is not None and lon is not None:
+        out["lat"], out["lon"] = lat, lon
+        if out["home_lat"] is not None:
+            out["km_from_home"] = round(_distance_km(out["home_lat"], out["home_lon"], lat, lon), 1)
+        src = (attrs.get("source") or "").split(".", 1)[-1]
+        geo = sts.get(f"sensor.{src}_geocoded_location", {}).get("state")
+        out["address"] = geo if geo and geo not in ("unknown", "unavailable") else reverse_geocode(lat, lon)
+    return out
+
+
+def place_text(settings, where):
+    home = settings["smart"].get("home")
+    if not home and where.get("home_lat") is not None:
+        home = reverse_geocode(where["home_lat"], where["home_lon"]) or \
+            f"координаты {where['home_lat']:.4f}, {where['home_lon']:.4f}"
+    lines = [f"Дом: {home or 'неизвестно — спроси'}."]
+    if where.get("who"):
+        if where.get("at_home"):
+            lines.append(f"Спрашивает {where['who']}, сейчас дома.")
+        elif where.get("lat") is not None:
+            lines.append(f"Спрашивает {where['who']}, сейчас НЕ дома: {where.get('address') or ''} "
+                         f"(координаты {where['lat']:.4f}, {where['lon']:.4f}, ~{where.get('km_from_home', '?')} км от дома).")
+        else:
+            lines.append(f"Спрашивает {where['who']}, где он сейчас — неизвестно.")
+    else:
+        lines.append("Кто спрашивает — неизвестно (домашняя колонка) — считай, что из дома.")
+    return " ".join(lines)
+
+
+def asker_phones(user_id):
+    """The phone of whoever asked (so Yana's sushi links don't wake the other phone); None — the default list."""
+    if not user_id:
+        return None
+    person = next((s for s in states() if s["entity_id"].startswith("person.")
+                   and s["attributes"].get("user_id") == user_id), None)
+    trackers = (person or {}).get("attributes", {}).get("device_trackers") or []
+    phones = {p["id"] for p in entities()["phones"]}
+    mine = [f"mobile_app_{t.split('.', 1)[1]}" for t in trackers if f"mobile_app_{t.split('.', 1)[1]}" in phones]
+    return mine or None
+
+
+def think(task, context="", send_links=None, user_id=None):
     need_ha()
     settings = get_settings()
     entity = smart_ai_entity()
     now = datetime.datetime.now()
-    prompt = THINK_PROMPT.format(home=home_place(settings), avoid=settings["smart"].get("avoid") or "нет",
+    try:
+        where = whereabouts(user_id)
+    except Exception as exc:  # pylint: disable=broad-except
+        log.info("whereabouts: %s", exc)
+        where = {}
+    prompt = THINK_PROMPT.format(place=place_text(settings, where), avoid=settings["smart"].get("avoid") or "нет",
                                  prefer=settings["smart"].get("prefer") or "любые", now=f"{DAY_NAMES[now.weekday()]} {now:%d.%m.%Y %H:%M}", task=task,
                                  context=context or "ничего")
     started = time.time()
@@ -539,7 +623,8 @@ def think(task, context="", send_links=None):
     send = settings["smart"].get("send_links", True) if send_links is None else send_links
     sent = []
     if links and send:
-        sent = push("Джарвис нашёл", (data.get("details") or data.get("say") or "")[:900], links)
+        phones = asker_phones(user_id)
+        sent = push("Джарвис нашёл", (data.get("details") or data.get("say") or "")[:900], links, phones)
     add_history("think", task[:80], data.get("details") or data.get("say") or "", links)
     log.info("think: %.0fs via %s, %d links", time.time() - started, entity, len(links))
     return {"say": data.get("say"), "question": data.get("question") or "", "details": data.get("details"),
@@ -553,7 +638,7 @@ def think(task, context="", send_links=None):
 
 def jarvis_action(action, data):
     if action == "think":
-        return think(data.get("task") or "", data.get("context") or "", data.get("send_links"))
+        return think(data.get("task") or "", data.get("context") or "", data.get("send_links"), data.get("user_id"))
     if action == "todo":
         facts = collect({**DEFAULT_SETTINGS["briefing"]["parts"], "weather": False})
         return {"facts": facts, "hint": "ответь коротко: что сделать сегодня и на этой неделе; пустое пропусти"}
@@ -720,7 +805,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/test/hints":
                 return self._send(200, {"defrost": hint_defrost(dry=True), "expiring": hint_expiring(dry=True)})
             if path == "/api/think":
-                return self._send(200, think(body.get("task") or "", body.get("context") or "", body.get("send_links")))
+                return self._send(200, think(body.get("task") or "", body.get("context") or "", body.get("send_links"),
+                                             body.get("user_id")))
+            if path == "/api/where":
+                where = whereabouts(body.get("user_id"))
+                return self._send(200, {"where": where, "text": place_text(get_settings(), where)})
             if path == "/api/history/clear":
                 _write_json(os.path.join(DATA_DIR, "history.json"), [])
                 return self._send(200, {"ok": True})
