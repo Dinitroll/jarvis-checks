@@ -157,11 +157,15 @@ class TV:
 
     def _open(self, key):
         url = f"{self.base_url()}/local/jarvis/tv/{key}.html"
+        if getattr(self, "dry", False):
+            return url
         self.ha.call_service("script", "turn_on", {"variables": {"target": url}}, {"entity_id": "script.tv_open_url"})
         return url
 
     # ------------------------------------------------------------------ kinds
-    def show(self, kind, title="", text="", query="", camera=""):
+    def show(self, kind, title="", text="", query="", camera="", dry=False):
+        """dry=True builds the page but leaves the TV alone (for testing)."""
+        self.dry = dry
         kind = (kind or "text").lower()
         if kind == "close":
             self.ha.call_service("webostv", "button", {"entity_id": self.player(), "button": "EXIT"})

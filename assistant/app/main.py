@@ -671,7 +671,8 @@ def jarvis_action(action, data):
         return get_settings()
     if action == "tv":
         return TV_SCREEN.show(data.get("chto") or data.get("kind"), data.get("zagolovok") or "", data.get("tekst") or "",
-                              data.get("zapros") or "", data.get("kamera") or "")
+                              data.get("zapros") or "", data.get("kamera") or "",
+                              dry=str(data.get("dry")).lower() in ("true", "1"))
     return {"error": f"неизвестное действие {action}"}
 
 
