@@ -63,7 +63,7 @@ DEFAULT_SETTINGS = {
     "smart": {"entity": "", "send_links": True, "home": "", "avoid": "Wolt", "prefer": ""},
     "weather": "",
     "fallback": {"enabled": True, "stt": "", "tts": ""},
-    "tv": {"entity": "", "base_url": "", "shopping": "todo.shopping_list"},
+    "tv": {"entity": "", "base_url": "", "shopping": "todo.shopping_list", "notify": "all"},
 }
 DAY_NAMES = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
@@ -676,7 +676,54 @@ def jarvis_action(action, data):
     return {"error": f"неизвестное действие {action}"}
 
 
+# Phone notifications mirrored to the TV as a pop-up, by level:
+# all — everything; important — critical and time-sensitive; critical — alarms only; off.
+TV_LEVELS = {"all": 0, "important": 1, "critical": 2}
+_tv_seen = {}
+
+
+def tv_mirror(data):
+    if data.get("domain") != "notify" or not str(data.get("service", "")).startswith("mobile_app_"):
+        return
+    mode = (get_settings().get("tv") or {}).get("notify", "all")
+    if mode not in TV_LEVELS:
+        return
+    sd = data.get("service_data") or {}
+    message = str(sd.get("message") or "").strip()
+    if not message or message.startswith(("clear_notification", "request_location_update", "command_")):
+        return
+    push_opts = ((sd.get("data") or {}).get("push") or {})
+    level = str(push_opts.get("interruption-level") or "").lower()
+    rank = 2 if level == "critical" else 1 if level == "time-sensitive" else 0
+    if rank < TV_LEVELS[mode]:
+        return
+    now = time.time()
+    for key, ts in list(_tv_seen.items()):
+        if now - ts > 30:
+            _tv_seen.pop(key, None)
+    if message in _tv_seen:  # the same text to several phones: show once
+        return
+    _tv_seen[message] = now
+    try:
+        tv = TV_SCREEN.player()
+        if CORE.rest("GET", f"/states/{tv}").get("state") in ("off", "unavailable", "unknown", None):
+            return  # never wake the TV for a notification
+        services = HA.request({"type": "get_services"}).get("notify", {})
+        target = next((n for n in services if n.startswith("lg_webos")), None)
+        if not target:
+            return
+        title = str(sd.get("title") or "").strip()
+        text = (title + ": " if title and title not in message else "") + message
+        HA.call_service("notify", target, {"message": text[:220]})
+    except Exception as exc:  # pylint: disable=broad-except
+        log.info("tv mirror: %s", exc)
+
+
 def on_event(event_type, data):
+    if event_type == "call_service":
+        if data.get("domain") == "notify":
+            tv_mirror(data)
+        return
     if event_type in ("jarvis_food_response", "jarvis_checks_response"):
         slot = _waiters.get(data.get("request_id"))
         if slot:
@@ -1078,7 +1125,7 @@ def main():
             token = None
     if token:
         HA = HAClient(token, on_event=on_event,
-                      event_type=["jarvis_request", "jarvis_food_response", "jarvis_checks_response"])
+                      event_type=["jarvis_request", "jarvis_food_response", "jarvis_checks_response", "call_service"])
         CORE = Core(HA, on_voice_change=lambda: threading.Thread(
             target=lambda: _safe(lambda: ensure_voice_clips(force=True)), daemon=True).start())
         TV_SCREEN = TV(HA, CONFIG_ROOT, MEDIA_ROOT, ask_app, get_settings)
