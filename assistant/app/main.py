@@ -19,6 +19,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from core import Core
+from tv import TV
 from ha import HAClient
 
 os.environ.setdefault("TZ", "Asia/Jerusalem")
@@ -40,6 +41,7 @@ AVATAR_PUBLIC = os.environ.get("AVATAR_URL",
 
 HA = None
 CORE = None
+TV_SCREEN = None
 _lock = threading.Lock()
 _waiters = {}
 _state = {"avatar_ok": None, "last": {}}
@@ -61,6 +63,7 @@ DEFAULT_SETTINGS = {
     "smart": {"entity": "", "send_links": True, "home": "", "avoid": "Wolt", "prefer": ""},
     "weather": "",
     "fallback": {"enabled": True, "stt": "", "tts": ""},
+    "tv": {"entity": "", "base_url": "", "shopping": "todo.shopping_list"},
 }
 DAY_NAMES = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
@@ -666,6 +669,9 @@ def jarvis_action(action, data):
         return {"result": res, "hint": "ok — сказал на колонке; иначе объясни причину"}
     if action == "settings":
         return get_settings()
+    if action == "tv":
+        return TV_SCREEN.show(data.get("chto") or data.get("kind"), data.get("zagolovok") or "", data.get("tekst") or "",
+                              data.get("zapros") or "", data.get("kamera") or "")
     return {"error": f"неизвестное действие {action}"}
 
 
@@ -1060,7 +1066,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global HA, CORE  # pylint: disable=global-statement
+    global HA, CORE, TV_SCREEN  # pylint: disable=global-statement
     os.makedirs(DATA_DIR, exist_ok=True)
     token = os.environ.get("SUPERVISOR_TOKEN")
     if not token:
@@ -1074,6 +1080,7 @@ def main():
                       event_type=["jarvis_request", "jarvis_food_response", "jarvis_checks_response"])
         CORE = Core(HA, on_voice_change=lambda: threading.Thread(
             target=lambda: _safe(lambda: ensure_voice_clips(force=True)), daemon=True).start())
+        TV_SCREEN = TV(HA, CONFIG_ROOT, MEDIA_ROOT, ask_app, get_settings)
         threading.Thread(target=HA.run_forever, daemon=True).start()
         threading.Thread(target=scheduler, daemon=True).start()
     else:

@@ -613,6 +613,24 @@ def jarvis_action(action, data):
     if action == "reimburse":
         docs, _ = STORE.list(reimburse="to_submit", limit=50)
         return {"to_submit": [doc_short(d) for d in docs], "total": round(sum(d["total"] or 0 for d in docs), 2)}
+    if action == "show":
+        # One receipt or document to show on the TV: the newest match for the query (or by id)
+        if data.get("id"):
+            doc = STORE.get(int(data["id"]))
+        else:
+            docs, _ = STORE.list(q=(data.get("query") or "").strip() or None, limit=1)
+            doc = STORE.get(docs[0]["id"]) if docs else None
+        if not doc:
+            return {"error": "не нашёл такого чека или документа"}
+        out = {"doc": doc_short(doc), "title": doc.get("title") or doc.get("vendor") or doc.get("doc_type") or "Документ"}
+        rel = doc.get("file")
+        if rel and os.path.isfile(os.path.join(MEDIA_ROOT, rel)):
+            if rel.endswith(".json"):
+                with open(os.path.join(MEDIA_ROOT, rel), encoding="utf-8") as fh:
+                    out["html"] = receipt_html(json.load(fh), doc)
+            else:
+                out["file"] = rel  # relative to /media, which the assistant app can read too
+        return out
     if action == "last":
         docs, _ = STORE.list(q=data.get("query") or None, limit=5)
         return {"docs": [doc_short(d) for d in docs]}
