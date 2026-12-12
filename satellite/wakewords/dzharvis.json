@@ -1,0 +1,8 @@
+{
+  "type": "openWakeWord",
+  "wake_word": "Джарвис",
+  "model": "dzharvis.tflite",
+  "openWakeWord": {
+    "probability_cutoff": 0.6
+  }
+}

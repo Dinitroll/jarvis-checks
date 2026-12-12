@@ -1,0 +1,44 @@
+diff --git a/docker-entrypoint.sh b/docker-entrypoint.sh
+index 3c74867..b7d60d3 100755
+--- a/docker-entrypoint.sh
++++ b/docker-entrypoint.sh
+@@ -64,6 +64,10 @@ fi
+ 
+ ### Handlers
+ # Handle parameters
++# Jarvis: a beep when the mic re-opens for a follow-up answer
++: "${ENABLE_CONTINUE_CONVERSATION_SOUND:=1}"
++: "${CONTINUE_CONVERSATION_DELAY:=1.5}"
++: "${CONTINUE_CONVERSATION_SOUND:=$HOME/jarvis-sounds/default.flac}"
+ EXTRA_ARGS=()
+ 
+ if [ "$ENABLE_DEBUG" = "1" ]; then
+diff --git a/linux_voice_assistant/pipeline/standard.py b/linux_voice_assistant/pipeline/standard.py
+index 2768202..cc9a812 100644
+--- a/linux_voice_assistant/pipeline/standard.py
++++ b/linux_voice_assistant/pipeline/standard.py
+@@ -466,6 +466,7 @@ class StandardPipeline:  # pylint: disable=too-many-instance-attributes
+         :param pipeline_ended: True if the pipeline ended without a spoken reply, which plays the pipeline ended sound.
+         """
+         self._pipeline_active = False
++        was_announcement = self._announce_ducking  # Jarvis: no end sound after announcements
+         self.state.stop_word_requests.release(_STOP_WORD_OWNER)
+         self._connection.send_messages([VoiceAssistantAnnounceFinished()])
+         self._emit(LVAEvent.TTS_FINISHED)
+@@ -510,11 +511,14 @@ class StandardPipeline:  # pylint: disable=too-many-instance-attributes
+                     self.state.tts_player.play(self.state.continue_conversation_sound, done_callback=self._on_continued_conversation_sound_finished)
+ 
+             threading.Timer(self.state.continue_conversation_delay, _start_continued_conversation).start()
+-        elif pipeline_ended and self.state.pipeline_ended_sound:
++        elif (pipeline_ended or not was_announcement) and self.state.pipeline_ended_sound:  # Jarvis: end sound after every answer
+             _LOGGER.debug("Playing pipeline ended sound")
+             # Keep the pipeline active so the sound can't trigger the wake word.
+             self._pipeline_active = True
+-            self.state.tts_player.play(self.state.pipeline_ended_sound, done_callback=self._pipeline_ended_sound_finished)
++            # Jarvis: after a spoken answer wait, so the end sound does not cut the tail of a streamed reply
++            delay = 0.0 if pipeline_ended else 1.5
++            threading.Timer(delay, lambda: self.state.tts_player.play(
++                self.state.pipeline_ended_sound, done_callback=self._pipeline_ended_sound_finished)).start()
+         else:
+             self._continue_conversation = False
+             self.unduck()
