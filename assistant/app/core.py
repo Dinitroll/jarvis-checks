@@ -6,6 +6,7 @@ Integration settings go through Home Assistant's own config flows (options flow 
 reconfigure flow) over the REST API, exactly as the HA UI does, so HA validates every value.
 """
 
+import datetime
 import json
 import logging
 import os
@@ -145,6 +146,64 @@ class Core:
         payload.update({"stt_engine": engine, "stt_language": lang})
         self.ha.request({"type": "assist_pipeline/pipeline/update", "pipeline_id": pipe["id"], **payload})
         return {"stt_engine": engine, "stt_language": lang}
+
+    def _lang_for(self, kind, engine, base):
+        """Best language code an stt/tts engine offers for the pipeline language."""
+        provs = self.ha.request({"type": f"{kind}/engine/list", "language": base}).get("providers", [])
+        prov = next((p for p in provs if p["engine_id"] == engine), None)
+        if not prov:
+            raise RuntimeError(f"{engine} не говорит на языке пайплайна")
+        langs = prov.get("supported_languages") or []
+        b = base.split("-")[0]
+        return next((x for x in langs if x.split("-")[0] == b), langs[0] if langs else base)
+
+    def set_engines(self, stt=None, tts=None, voice=None):
+        """Switch the pipeline's speech recognition and/or speech synthesis, keeping everything else."""
+        pipe = self.pipeline()
+        if not pipe:
+            raise RuntimeError("нет пайплайна")
+        base = pipe.get("language") or "ru"
+        keys = ("conversation_engine", "conversation_language", "language", "name", "stt_engine", "stt_language",
+                "tts_engine", "tts_language", "tts_voice", "wake_word_entity", "wake_word_id", "prefer_local_intents")
+        payload = {k: pipe.get(k) for k in keys if k in pipe}
+        if stt:
+            payload.update({"stt_engine": stt, "stt_language": self._lang_for("stt", stt, base)})
+        if tts:
+            payload.update({"tts_engine": tts, "tts_language": self._lang_for("tts", tts, base), "tts_voice": voice})
+        self.ha.request({"type": "assist_pipeline/pipeline/update", "pipeline_id": pipe["id"], **payload})
+        return {k: payload[k] for k in ("stt_engine", "tts_engine", "tts_voice")}
+
+    def pipeline_errors(self, since):
+        """Errors of voice runs that started after `since` (epoch seconds): [(ts, code, message)]."""
+        pipe = self.pipeline() or {}
+        runs = self.ha.request({"type": "assist_pipeline/pipeline_debug/list", "pipeline_id": pipe.get("id")}).get("pipeline_runs", [])
+        out = []
+        for run in runs[-10:]:
+            ts = datetime.datetime.fromisoformat(run["timestamp"]).timestamp()
+            if ts <= since:
+                continue
+            ev = self.ha.request({"type": "assist_pipeline/pipeline_debug/get", "pipeline_id": pipe.get("id"),
+                                  "pipeline_run_id": run["pipeline_run_id"]}).get("events", [])
+            for e in ev:
+                if e.get("type") == "error":
+                    d = e.get("data") or {}
+                    out.append((ts, d.get("code") or "", d.get("message") or ""))
+        return out
+
+    def tts_ok(self, engine, text="Да."):
+        """True if the engine can synthesize a tiny phrase right now (bypasses the cache)."""
+        pipe = self.pipeline() or {}
+        body = {"engine_id": engine, "message": text, "language": self._lang_for("tts", engine, pipe.get("language") or "ru"),
+                "cache": False}
+        try:
+            url = self.rest("POST", "/tts_get_url", body)["path"]
+            token = getattr(self.ha, "token", "") or os.environ.get("SUPERVISOR_TOKEN", "")
+            req = urllib.request.Request(REST.removesuffix("/api") + url, headers={"Authorization": f"Bearer {token}"})
+            with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
+                return len(resp.read()) > 300
+        except Exception as exc:  # pylint: disable=broad-except
+            log.info("tts check %s: %s", engine, exc)
+            return False
 
     def set_entity(self, entity_id, value):
         domain = entity_id.split(".")[0]

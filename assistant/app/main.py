@@ -60,6 +60,7 @@ DEFAULT_SETTINGS = {
     "notify": {"phones": [], "avatar": True},
     "smart": {"entity": "", "send_links": True, "home": "", "avoid": "Wolt", "prefer": ""},
     "weather": "",
+    "fallback": {"enabled": True, "stt": "", "tts": ""},
 }
 DAY_NAMES = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
@@ -183,6 +184,7 @@ def entities():
         "phones": [{"id": p, "name": phone_name(p)} for p in phones],
         "speakers": by_domain.get("media_player", []),
         "tts": by_domain.get("tts", []),
+        "stt": by_domain.get("stt", []),
         "weather": by_domain.get("weather", []),
         "calendars": by_domain.get("calendar", []),
         "ai": by_domain.get("ai_task", []),
@@ -831,6 +833,77 @@ def due(job_key, hhmm, today, now):
     return meta().get(job_key) != today.isoformat() and start <= cur < start + 120
 
 
+# --------------------------------------------------------------------------
+# Fallback when ElevenLabs stops working (out of credits, key revoked...)
+# --------------------------------------------------------------------------
+
+FALLBACK_CODES = ("stt-stream-failed", "tts-failed")
+FALLBACK_WORDS = re.compile(r"quota|credit|payment|insufficient|unauthori|401|402|429|limit", re.I)
+
+
+def _pick(kind, chosen):
+    if chosen:
+        return chosen
+    return next((e["id"] for e in entities()[kind] if "elevenlabs" not in e["id"]), None)
+
+
+def fallback_on(reason=""):
+    """Move the voice pipeline to the backup engines and remember the originals."""
+    pipe = CORE.pipeline() or {}
+    fb = get_settings()["fallback"]
+    stt_main, tts_main = pipe.get("stt_engine") or "", pipe.get("tts_engine") or ""
+    stt = _pick("stt", fb.get("stt")) if "elevenlabs" in stt_main else None
+    tts = _pick("tts", fb.get("tts")) if "elevenlabs" in tts_main else None
+    if not stt and not tts:
+        return {"ok": False, "error": "основной вариант уже не ElevenLabs"}
+    meta_set("fallback_active", {"stt_engine": stt_main, "tts_engine": tts_main, "tts_voice": pipe.get("tts_voice"),
+                                 "since": time.time(), "reason": reason})
+    meta_set("fallback_probe", time.time())
+    CORE.set_engines(stt=stt, tts=tts, voice=None)
+    push("Джарвис: запасной голос",
+         "ElevenLabs не отвечает" + (f" ({reason[:80]})" if reason else "") +
+         ". Переключился на запасное распознавание и голос. Пополните ElevenLabs — верну основной сам.")
+    return {"ok": True}
+
+
+def fallback_off(notify=True):
+    active = meta().get("fallback_active")
+    if not active:
+        return {"ok": False, "error": "запасной вариант не включён"}
+    CORE.set_engines(stt=active["stt_engine"], tts=active["tts_engine"], voice=active.get("tts_voice"))
+    meta_set("fallback_active", None)
+    if notify:
+        push("Джарвис", "ElevenLabs снова работает — вернул основной голос и распознавание.")
+    return {"ok": True}
+
+
+def fallback_tick():
+    m = meta()
+    active = m.get("fallback_active")
+    if active:
+        # Every 3 hours try ElevenLabs with a tiny phrase (a few characters of credit)
+        if time.time() - (m.get("fallback_probe") or 0) > 3 * 3600:
+            meta_set("fallback_probe", time.time())
+            if CORE.tts_ok(active["tts_engine"]):
+                fallback_off()
+        return
+    if not get_settings()["fallback"].get("enabled"):
+        return
+    since = m.get("fallback_seen") or time.time() - 600
+    errors = CORE.pipeline_errors(since)
+    meta_set("fallback_seen", time.time())
+    bad = [e for e in errors if e[1] in FALLBACK_CODES or FALLBACK_WORDS.search(e[2])]
+    if not bad:
+        return
+    pipe = CORE.pipeline() or {}
+    tts_main = pipe.get("tts_engine") or ""
+    # A one-off network hiccup is not a reason to switch: confirm ElevenLabs really fails
+    if "elevenlabs" in tts_main and CORE.tts_ok(tts_main):
+        log.info("fallback: errors %s, but ElevenLabs answers; staying", bad)
+        return
+    fallback_on(bad[-1][2] or bad[-1][1])
+
+
 def scheduler():
     time.sleep(20)
     checked = 0
@@ -844,6 +917,12 @@ def scheduler():
                         ensure_voice_clips()
                     except Exception as exc:  # pylint: disable=broad-except
                         log.warning("voice clips: %s", exc)
+                if time.time() - _state.get("fallback_tick", 0) > 120:
+                    _state["fallback_tick"] = time.time()
+                    try:
+                        fallback_tick()
+                    except Exception as exc:  # pylint: disable=broad-except
+                        log.warning("fallback: %s", exc)
                 settings = get_settings()
                 now = datetime.datetime.now()
                 today = now.date()
@@ -947,6 +1026,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"where": where, "text": place_text(get_settings(), where)})
             if path.startswith("/api/core/"):
                 need_ha()
+                if path == "/api/core/fallback":
+                    if body.get("on") is True:
+                        return self._send(200, fallback_on("включено вручную"))
+                    if body.get("on") is False:
+                        return self._send(200, fallback_off(notify=False))
+                    return self._send(200, {"active": meta().get("fallback_active")})
                 if path == "/api/core/stt":
                     return self._send(200, CORE.set_stt(body.get("engine")))
                 if path == "/api/core/entity":

@@ -250,6 +250,15 @@
     <div class="ftr" id="spkhint">В тихие часы Джарвис не говорит вслух, только присылает уведомления.</div>
     <div class="btnrow"><button class="btn" id="testvoice">Проверить голос</button></div>
 
+    <div class="hdr">Запасной вариант</div>
+    <div class="group">
+      <div class="row"><div class="body">Переключаться, если ElevenLabs не работает<div class="s">кончились кредиты и т.п.; вернётся сам, когда заработает</div></div><input type="checkbox" class="sw" data-k="fallback.enabled"></div>
+      <div class="row"><label class="k">Запасной голос</label><select class="val" data-k="fallback.tts" id="fbtts"></select></div>
+      <div class="row"><label class="k">Запасное распознавание</label><select class="val" data-k="fallback.stt" id="fbstt"></select></div>
+    </div>
+    <div class="ftr" id="fbstate">Сейчас работает основной вариант.</div>
+    <div class="btnrow"><button class="btn" id="fbbtn">Включить запасной сейчас</button></div>
+
     <div class="hdr">Умная модель</div>
     <div class="group">
       <div class="row"><label class="k">Для сложных задач</label><select class="val" data-k="smart.entity" id="smart"></select></div>
@@ -345,6 +354,9 @@ async function loadSettings() {
   [S, O] = await Promise.all([api("/api/settings"), api("/api/options")]);
   opts($("#speaker"), O.speakers, "не выбрана");
   opts($("#tts"), O.tts, "по умолчанию");
+  opts($("#fbtts"), O.tts.filter(x => !/elevenlabs/.test(x.id)), "авто");
+  opts($("#fbstt"), (O.stt || []).filter(x => !/elevenlabs/.test(x.id)), "авто");
+  loadFallback();
   opts($("#smart"), O.ai, "по умолчанию");
   opts($("#weather"), O.weather, "по умолчанию");
   const noSpk = !O.speakers.length;
@@ -396,6 +408,16 @@ $("#testbrief").onclick = async () => {
   try { await api("/api/test/briefing", {}); hud("Отправил"); } catch (e) { hud("Ошибка: " + e.message, 4000); }
 };
 $("#testpush").onclick = async () => { try { const r = await api("/api/test/push", {}); hud(r.sent.length ? "Отправил" : "Некуда отправить"); } catch (e) { hud(e.message, 3000); } };
+let FB = null;
+async function loadFallback() {
+  try { FB = (await api("/api/core/fallback", {})).active; } catch (e) { FB = null; }
+  $("#fbstate").textContent = FB ? "Сейчас работает ЗАПАСНОЙ вариант" + (FB.reason ? ": " + FB.reason : "") + "." : "Сейчас работает основной вариант.";
+  $("#fbbtn").textContent = FB ? "Вернуть основной" : "Включить запасной сейчас";
+}
+$("#fbbtn").onclick = async () => {
+  try { const r = await api("/api/core/fallback", {on: !FB}); hud(r.ok ? (FB ? "Основной вариант" : "Запасной вариант") : r.error, 2000); } catch (e) { hud(e.message, 3000); }
+  loadFallback();
+};
 $("#testvoice").onclick = async () => { try { const r = await api("/api/test/voice", {}); hud(r.result === "ok" ? "Говорю" : r.result, 3000); } catch (e) { hud(e.message, 3000); } };
 $("#testhints").onclick = async () => {
   hud("Смотрю…", 0);
