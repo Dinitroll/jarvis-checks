@@ -185,7 +185,10 @@ log "7/8 Синтез голосов, аугментация и обучение
 [ -f .gen_${NAME}_ok ] || { $TRAIN --generate_clips && touch .gen_${NAME}_ok; }
 [ -f .aug_${NAME}_ok ] || { $TRAIN --augment_clips && touch .aug_${NAME}_ok; }
 # train.py also tries its own onnx_tf conversion at the end and fails; the .onnx is already saved by then
-[ -f out/$NAME.onnx ] || $TRAIN --train_model || [ -f out/$NAME.onnx ]
+# train.py crashes in its own onnx_tf conversion after saving the onnx; that is fine
+if [ ! -f out/$NAME.onnx ]; then $TRAIN --train_model || echo "(конвертация train.py упала, это ожидаемо)"; fi
+[ -f out/$NAME.onnx ] || { echo "!!! onnx не сохранён"; exit 1; }
+ls -la out/$NAME.onnx
 
 log "8/8 Перевод в .tflite"
 python - <<'PY'
