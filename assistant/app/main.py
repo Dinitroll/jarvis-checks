@@ -847,7 +847,7 @@ def _pick(kind, chosen):
     return next((e["id"] for e in entities()[kind] if "elevenlabs" not in e["id"]), None)
 
 
-def fallback_on(reason=""):
+def fallback_on(reason="", notify=True):
     """Move the voice pipeline to the backup engines and remember the originals."""
     pipe = CORE.pipeline() or {}
     fb = get_settings()["fallback"]
@@ -860,9 +860,10 @@ def fallback_on(reason=""):
                                  "since": time.time(), "reason": reason})
     meta_set("fallback_probe", time.time())
     CORE.set_engines(stt=stt, tts=tts, voice=None)
-    push("Джарвис: запасной голос",
-         "ElevenLabs не отвечает" + (f" ({reason[:80]})" if reason else "") +
-         ". Переключился на запасное распознавание и голос. Пополните ElevenLabs — верну основной сам.")
+    if notify:
+            push("Джарвис: запасной голос",
+             "ElevenLabs не отвечает" + (f" ({reason[:80]})" if reason else "") +
+             ". Переключился на запасное распознавание и голос. Пополните ElevenLabs — верну основной сам.")
     return {"ok": True}
 
 
@@ -1028,7 +1029,7 @@ class Handler(BaseHTTPRequestHandler):
                 need_ha()
                 if path == "/api/core/fallback":
                     if body.get("on") is True:
-                        return self._send(200, fallback_on("включено вручную"))
+                        return self._send(200, fallback_on("включено вручную", notify=False))
                     if body.get("on") is False:
                         return self._send(200, fallback_off(notify=False))
                     return self._send(200, {"active": meta().get("fallback_active")})
