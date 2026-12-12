@@ -189,6 +189,9 @@ log "7/8 Синтез голосов, аугментация и обучение
 if [ ! -f out/$NAME.onnx ]; then $TRAIN --train_model || echo "(конвертация train.py упала, это ожидаемо)"; fi
 [ -f out/$NAME.onnx ] || { echo "!!! onnx не сохранён"; exit 1; }
 ls -la out/$NAME.onnx
+# Keep a copy on Google Drive (mounted in a cell before the run): the Colab VM can vanish
+save() { if [ -d /content/drive/MyDrive ]; then mkdir -p /content/drive/MyDrive/jarvis-ww && cp "$@" /content/drive/MyDrive/jarvis-ww/ && echo "СОХРАНЕНО на Диск: $*"; else echo "(Диск не подключён, копия не сохранена)"; fi; }
+save out/$NAME.onnx
 
 log "8/8 Перевод в .tflite"
 python - <<'PY'
@@ -213,4 +216,5 @@ if cand:
     print("ПРОВЕРКА onnx vs tflite:", float(a.ravel()[0]), float(b.ravel()[0]))
 print("ФАЙЛЫ:", os.listdir("out"))
 PY
+save out/$NAME.tflite
 log "ГОТОВО: /content/ww/out/$NAME.tflite"
