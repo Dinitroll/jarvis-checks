@@ -1,5 +1,5 @@
 name: "Джарвис"
-version: "0.1.25"
+version: "0.1.26"
 slug: jarvis
 description: "Настройки Джарвиса: утренняя сводка, подсказки, голос, уведомления с его фото и умная модель с поиском для заказов, поездок и сложных вопросов."
 arch:
@@ -13,6 +13,7 @@ ingress_port: 8099
 panel_icon: mdi:robot-happy
 panel_title: "Джарвис"
 homeassistant_api: true
+hassio_api: true
 map:
   - type: media
     read_only: false

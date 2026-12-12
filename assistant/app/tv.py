@@ -127,10 +127,16 @@ class TV:
             req = urllib.request.Request("http://supervisor" + path, headers={"Authorization": f"Bearer {token}"})
             with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310
                 return json.loads(resp.read()).get("data", {})
-        ip = next((a.split("/")[0] for i in sup("/network/info").get("interfaces", []) if i.get("primary")
-                   for a in (i.get("ipv4") or {}).get("address", [])), None)
-        port = sup("/core/info").get("port") or 8123
+        try:
+            ip = next((a.split("/")[0] for i in sup("/network/info").get("interfaces", []) if i.get("primary")
+                       for a in (i.get("ipv4") or {}).get("address", [])), None)
+            port = sup("/core/info").get("port") or 8123
+        except Exception as exc:  # pylint: disable=broad-except
+            log.warning("supervisor network info: %s", exc)
+            ip, port = None, 8123
         if not ip:
+            if cfg.get("external_url"):
+                return cfg["external_url"].rstrip("/")
             raise RuntimeError("не знаю адрес Home Assistant в сети; задайте его в настройках")
         return f"http://{ip}" + ("" if port == 80 else f":{port}")
 
