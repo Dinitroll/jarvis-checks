@@ -59,7 +59,7 @@ DEFAULT_SETTINGS = {
     },
     "voice": {"tts": "", "speaker": "", "volume": 0.5, "quiet_from": "22:30", "quiet_to": "07:00",
               "listen_phrase": "Слушаю. | Я здесь. | Да? | На связи.", "listen_reply": True},
-    "notify": {"phones": [], "avatar": True},
+    "notify": {"phones": [], "avatar": True, "home": "all"},
     "smart": {"entity": "", "send_links": True, "home": "", "avoid": "Wolt", "prefer": ""},
     "weather": "",
     "fallback": {"enabled": True, "stt": "", "tts": ""},
@@ -109,7 +109,23 @@ def save_settings(changes):
         current = _read_json(os.path.join(DATA_DIR, "settings.json"), {})
         _write_json(os.path.join(DATA_DIR, "settings.json"), _merge(current, changes))
     write_shared()
+    try:
+        publish_notify()
+    except Exception as exc:  # pylint: disable=broad-except
+        log.info("publish notify: %s", exc)
     return get_settings()
+
+
+def publish_notify():
+    """sensor.jarvis_uvedomleniia: which phones get house events and at what level.
+    The automation «следит за домом» reads it; if the sensor is missing it sends to every phone."""
+    if HA is None or CORE is None:
+        return
+    settings = get_settings()
+    phones = settings["notify"].get("phones") or [p["id"] for p in entities()["phones"]]
+    CORE.rest("POST", "/states/sensor.jarvis_uvedomleniia", {
+        "state": settings["notify"].get("home") or "all",
+        "attributes": {"phones": phones, "friendly_name": "Джарвис: уведомления о доме", "icon": "mdi:bell-cog"}})
 
 
 def meta():
@@ -974,6 +990,10 @@ def scheduler():
                         log.warning("voice clips: %s", exc)
                 if time.time() - _state.get("fallback_tick", 0) > 120:
                     _state["fallback_tick"] = time.time()
+                    try:
+                        publish_notify()
+                    except Exception as exc:  # pylint: disable=broad-except
+                        log.info("publish notify: %s", exc)
                     try:
                         fallback_tick()
                     except Exception as exc:  # pylint: disable=broad-except

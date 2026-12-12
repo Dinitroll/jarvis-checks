@@ -234,7 +234,14 @@
     <div class="ftr" id="avhint">Иконка рядом с уведомлением в iPhone всегда от приложения Home Assistant — это ограничение iOS. Фото Джарвиса приходит картинкой внутри уведомления — нажмите и подержите или потяните вниз, чтобы увидеть.</div>
     <div class="hdr">На какие телефоны</div>
     <div class="group" id="phones"></div>
-    <div class="ftr">Ничего не выбрано — на все.</div>
+    <div class="ftr">Ничего не выбрано — на все. Это касается и событий дома: тревоги, звонки в дверь, поломки.</div>
+    <div class="hdr">События дома</div>
+    <div class="group">
+      <div class="row"><label class="k">Что присылать</label><select class="val" data-k="notify.home">
+        <option value="all">Всё</option><option value="important">Тревоги, охрана и звонки в дверь</option>
+        <option value="alarms">Только тревоги</option></select></div>
+    </div>
+    <div class="ftr">Тревоги приходят всегда, даже в режиме «Не беспокоить». Остальное: пылесос, лоток, поломки.</div>
     <div class="btnrow"><button class="btn" id="testpush">Проверить уведомление</button></div>
 
     <div class="hdr">Голос</div>
