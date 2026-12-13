@@ -318,6 +318,14 @@
     <div class="group" id="satrows"><div class="row"><div class="body s">Загружаю…</div></div></div>
     <div class="ftr">«Определение окончания разговора»: relaxed — ждёт дольше, прежде чем закончить слушать. «Чувствительность» слова-активатора: выше — реже ложные срабатывания, но может не услышать.</div>
     <div class="btnrow"><button class="btn" id="testvoice2">Сказать проверочную фразу</button></div>
+
+    <div class="hdr">Доступ к колонке (SSH)</div>
+    <div class="group">
+      <div class="row"><label class="k">Адрес</label><input class="val" data-k="ssh.host" placeholder="jarvis-salon@192.168.68.114" autocapitalize="off"></div>
+      <div class="row"><div class="body"><div class="t">Ключ приложения</div><div class="s" id="sshkey">…</div></div></div>
+    </div>
+    <div class="btnrow"><button class="btn" id="sshcopy">Скопировать команду</button><button class="btn" id="sshtest">Проверить</button></div>
+    <div class="ftr">Один раз вставьте скопированную команду в терминал колонки — после этого Claude и Джарвис заходят на неё сами, без копипаста. Убрать доступ: удалить строку «jarvis-app» из ~/.ssh/authorized_keys на колонке.</div>
   </section>
 </main>
 
@@ -348,7 +356,7 @@ $$(".tabbar button").forEach(b => b.onclick = () => {
   $$("main section").forEach(s => s.classList.toggle("on", s.id === b.dataset.tab));
   $("#title").textContent = TITLES[b.dataset.tab]; scrollTo(0, 0);
   if (b.dataset.tab === "home") loadHome();
-  if (b.dataset.tab === "core") { loadCore(); loadDict(); }
+  if (b.dataset.tab === "core") { loadCore(); loadDict(); loadSsh(); }
 });
 
 async function save(change) {
@@ -484,6 +492,22 @@ function satRow(x) {
   if (x.domain === "select") return `<div class="row"><label class="k">${name}</label><select class="val" data-ent="${esc(x.entity_id)}">${(x.options || []).map(o => `<option ${o === x.state ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
   return `<div class="row"><label class="k" style="max-width:45%">${name}</label><span class="rng" style="display:flex;flex:1;align-items:center;gap:8px"><input type="range" min="${x.min ?? 0}" max="${x.max ?? 1}" step="${x.step ?? 0.01}" value="${esc(x.state)}" data-ent="${esc(x.entity_id)}"><b style="min-width:40px;text-align:right;font-weight:500">${esc(x.state)}</b></span></div>`;
 }
+// ---------------- SSH ----------------
+let SSH = null;
+async function loadSsh() {
+  try { SSH = await api("/api/ssh"); $("#sshkey").textContent = SSH.pubkey.slice(0, 40) + "…"; } catch (e) { $("#sshkey").textContent = e.message; }
+}
+$("#sshcopy").onclick = async () => {
+  if (!SSH) await loadSsh();
+  try { await navigator.clipboard.writeText(SSH.install); hud("Скопировано. Вставьте в терминал колонки", 2500); }
+  catch (e) { prompt("Скопируйте и вставьте в терминал колонки:", SSH.install); }
+};
+$("#sshtest").onclick = async () => {
+  hud("Проверяю…", 0);
+  try { const r = await api("/api/ssh/run", {cmd: "hostname; uptime -p", timeout: 15}); hud(r.rc === 0 ? "Есть доступ: " + r.stdout.trim().replace(/\n/g, ", ") : "Нет доступа: " + (r.stderr.trim().split("\n").pop() || r.rc), 5000); }
+  catch (e) { hud("Ошибка: " + e.message, 4000); }
+};
+
 // ---------------- Словарь ----------------
 async function loadDict() {
   try {

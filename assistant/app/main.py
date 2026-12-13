@@ -10,7 +10,9 @@ import json
 import logging
 import os
 import re
+import shlex
 import socket
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -64,6 +66,7 @@ DEFAULT_SETTINGS = {
     "weather": "",
     "fallback": {"enabled": True, "stt": "", "tts": ""},
     "tv": {"entity": "", "base_url": "", "shopping": "todo.shopping_list", "notify": "all"},
+    "ssh": {"host": "jarvis-salon@192.168.68.114"},
 }
 DAY_NAMES = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
@@ -1106,6 +1109,54 @@ def scheduler():
 
 
 # --------------------------------------------------------------------------
+# SSH to the satellites: the app keeps its own key; its public half goes once into
+# ~/.ssh/authorized_keys on the speaker. Only reachable through ingress (HA admin login).
+# --------------------------------------------------------------------------
+
+SSH_DIR = os.path.join(DATA_DIR, "ssh")
+SSH_KEY = os.path.join(SSH_DIR, "id_ed25519")
+INGRESS_IPS = ("172.30.32.2", "127.0.0.1")
+
+
+def ssh_key():
+    if not os.path.exists(SSH_KEY):
+        os.makedirs(SSH_DIR, exist_ok=True)
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "jarvis-app", "-f", SSH_KEY],
+                       check=True, capture_output=True, timeout=30)
+    with open(SSH_KEY + ".pub", encoding="utf-8") as fh:
+        return fh.read().strip()
+
+
+def ssh_info():
+    pub = ssh_key()
+    host = get_settings()["ssh"].get("host") or ""
+    return {"host": host, "pubkey": pub,
+            "install": "mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qF " + shlex.quote(pub) +
+                       " ~/.ssh/authorized_keys 2>/dev/null || echo " + shlex.quote(pub) +
+                       " >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"}
+
+
+def ssh_run(cmd, host=None, timeout=60):
+    ssh_key()
+    host = host or get_settings()["ssh"].get("host")
+    if not host or not re.fullmatch(r"[\w.-]+@[\w.-]+", host):
+        raise ValueError("адрес вида user@192.168.68.114")
+    timeout = max(5, min(int(timeout or 60), 600))
+    args = ["ssh", "-i", SSH_KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
+            "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + os.path.join(SSH_DIR, "known_hosts"),
+            "-o", "ServerAliveInterval=15", host, cmd]
+    started = time.time()
+    try:
+        res = subprocess.run(args, capture_output=True, timeout=timeout)
+        rc, out, err = res.returncode, res.stdout, res.stderr
+    except subprocess.TimeoutExpired as exc:
+        rc, out, err = -1, exc.stdout or b"", (exc.stderr or b"") + f"\nтаймаут {timeout} с".encode()
+    cut = lambda b: b.decode("utf-8", "replace")[-60000:]
+    log.info("ssh %s rc=%s %.1fs: %.80s", host, rc, time.time() - started, cmd)
+    return {"rc": rc, "stdout": cut(out), "stderr": cut(err), "seconds": round(time.time() - started, 1)}
+
+
+# --------------------------------------------------------------------------
 # HTTP (ingress UI)
 # --------------------------------------------------------------------------
 
@@ -1154,6 +1205,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, history())
             if path == "/api/dictionary":
                 return self._send(200, dictionary())
+            if path == "/api/ssh":
+                return self._send(200, ssh_info())
             if path == "/api/core":
                 need_ha()
                 return self._send(200, CORE.overview())
@@ -1170,6 +1223,10 @@ class Handler(BaseHTTPRequestHandler):
                 saved = save_settings(body)
                 threading.Thread(target=lambda: _safe(ensure_voice_clips), daemon=True).start()
                 return self._send(200, saved)
+            if path == "/api/ssh/run":
+                if self.client_address[0] not in INGRESS_IPS:
+                    return self._send(403, {"error": "только через Home Assistant"})
+                return self._send(200, ssh_run(body.get("cmd") or "true", body.get("host"), body.get("timeout")))
             if path == "/api/dictionary":
                 return self._send(200, dictionary_set(body.get("word"), body.get("meaning")))
             if path == "/api/voice/clips":
