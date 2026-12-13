@@ -446,7 +446,9 @@ async function loadCore() {
     C = await api("/api/core");
     $("#sttsel").innerHTML = C.stt.map(p => `<option value="${esc(p.id)}" ${p.id === C.pipeline.stt_engine ? "selected" : ""}>${esc(p.name)}</option>`).join("");
     // Our own «Джарвис» models sit in a wake word slot; pick one or turn it off
-    const jw = C.satellites.find(x => x.domain === "select" && (x.options || []).some(o => /Джарвис/.test(o)));
+    // only wake word slots (they offer no_wake_word), not the assistant select whose pipeline is also called «Джарвис»
+    const wws = C.satellites.filter(x => x.domain === "select" && (x.options || []).includes("no_wake_word") && x.options.some(o => /Джарвис/.test(o)));
+    const jw = wws.find(x => /Джарвис/.test(x.state)) || wws[wws.length - 1];
     const jwOpts = jw ? jw.options.filter(o => /Джарвис/.test(o)) : [];
     const jwName = o => o.replace(/\s*\(OWW\)/, "").replace(/^Джарвис$/, "Джарвис (модель 1)").replace(/^Джарвис (\d+)$/, "Джарвис (модель $1)");
     const jwRow = jw ? `<div class="row"><label class="k">Отзываться на «Джарвис»</label><select class="val" id="jwsel"><option value="no_wake_word" ${jwOpts.includes(jw.state) ? "" : "selected"}>Выключено</option>${jwOpts.map(o => `<option value="${esc(o)}" ${o === jw.state ? "selected" : ""}>${esc(jwName(o))}</option>`).join("")}</select></div>` : "";
