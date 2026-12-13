@@ -106,3 +106,44 @@ dzharvis_skazhi:
       result: '{{ wait.trigger.event.data.result if wait.trigger else {''error'': ''приложение Джарвис не ответило''} }}'
   - stop: ok
     response_variable: result
+dzharvis_slovar:
+  alias: 'Джарвис: добавить в словарь'
+  icon: mdi:book-alphabet
+  mode: queued
+  description: 'Записать слово в словарь семьи: слова, которые у нас говорят по-своему (иврит, сленг, домашние названия). Вызывай, когда объясняют слово: «мазган — это кондиционер», «запомни слово…»,
+    «когда я говорю X, это Y». slovo — слово, как его произносят (по-русски буквами); znachenie — что оно значит, по-русски. Чтобы убрать слово — ubrat: true. Без znachenie только показывает словарь (или одно слово).'
+  fields:
+    slovo:
+      name: Слово
+      selector:
+        text: {}
+    znachenie:
+      name: Значение
+      selector:
+        text: {}
+    ubrat:
+      name: Убрать слово
+      selector:
+        boolean: {}
+  sequence:
+  - variables:
+      rid: '{{ context.id }}'
+  - event: jarvis_request
+    event_data:
+      action: dictionary
+      slovo: '{{ slovo | default('''') }}'
+      znachenie: '{{ znachenie | default('''') }}'
+      ubrat: '{{ ubrat | default(false) }}'
+      request_id: '{{ rid }}'
+  - wait_for_trigger:
+    - trigger: event
+      event_type: jarvis_response
+      event_data:
+        request_id: '{{ rid }}'
+    timeout:
+      seconds: 30
+    continue_on_timeout: true
+  - variables:
+      result: '{{ wait.trigger.event.data.result if wait.trigger else {''error'': ''приложение Джарвис не ответило''} }}'
+  - stop: ok
+    response_variable: result

@@ -128,6 +128,78 @@ def publish_notify():
         "attributes": {"phones": phones, "friendly_name": "Джарвис: уведомления о доме", "icon": "mdi:bell-cog"}})
 
 
+# --------------------------------------------------------------------------
+# Dictionary: family words Jarvis should understand («мазган» — кондиционер)
+# --------------------------------------------------------------------------
+# Kept in /data/dictionary.json and published as sensor.jarvis_slovar, which the agent's
+# instructions read. A REST-made state is gone after an HA restart, so the scheduler re-publishes it.
+
+DICT_FILE = os.path.join(DATA_DIR, "dictionary.json")
+PROMPT_ANCHOR = "Кто сейчас говорит:\n"
+PROMPT_DICT = (
+    "Словарь семьи — слова, которые в этом доме говорят по-своему (иврит, сленг, домашние названия). "
+    "Понимай их так, и распознавание речи может писать их с ошибками, догадывайся по звучанию:\n"
+    "{% for e in state_attr('sensor.jarvis_slovar', 'entries') or [] %}- {{ e }}\n"
+    "{% else %}- пока пусто\n{% endfor %}"
+    "Если тебе объясняют слово («мазган — это кондиционер», «запомни слово…», «когда я говорю X, это Y»), "
+    "ОБЯЗАТЕЛЬНО вызови скрипт «Джарвис: добавить в словарь» (слово — как его произносят, значение — по-русски) "
+    "и коротко подтверди: «Записал в словарь». Не записывай это в долгую память. Попросят убрать слово — "
+    "тот же скрипт с ubrat=true. Если не понял незнакомое слово, спроси, что оно значит, вопросом в самом конце.\n\n"
+)
+
+
+def _norm_word(word):
+    return re.sub(r"\s+", " ", str(word or "").strip().strip("«»\"'.,!?").lower())
+
+
+def dictionary():
+    items = _read_json(DICT_FILE, [])
+    return [x for x in items if isinstance(x, dict) and x.get("word")]
+
+
+def dictionary_set(word, meaning, source="app"):
+    """Add or change a word; an empty meaning removes it. Returns the whole list."""
+    word, meaning = _norm_word(word), str(meaning or "").strip().strip(".")
+    if not word:
+        raise ValueError("пустое слово")
+    with _lock:
+        items = [x for x in dictionary() if _norm_word(x["word"]) != word]
+        if meaning:
+            items.append({"word": word, "meaning": meaning, "source": source,
+                          "at": datetime.datetime.now().isoformat(timespec="seconds")})
+            items.sort(key=lambda x: x["word"])
+        _write_json(DICT_FILE, items)
+    try:
+        publish_dictionary()
+    except Exception as exc:  # pylint: disable=broad-except
+        log.info("publish dictionary: %s", exc)
+    return items
+
+
+def publish_dictionary():
+    if HA is None or CORE is None:
+        return
+    items = dictionary()
+    CORE.rest("POST", "/states/sensor.jarvis_slovar", {
+        "state": len(items),
+        "attributes": {"entries": [f"«{x['word']}» — {x['meaning']}" for x in items],
+                       "words": [x["word"] for x in items],
+                       "friendly_name": "Джарвис: словарь", "icon": "mdi:book-alphabet"}})
+
+
+def ensure_prompt_dictionary():
+    """Put the dictionary section into the agent's instructions once (before «Кто сейчас говорит»)."""
+    if meta().get("prompt_dictionary"):
+        return
+    step = CORE.flow_start("brain")
+    prompt = next((f["value"] for f in step.get("fields", []) if f["name"] == "prompt"), "") or ""
+    CORE.flow_abort(step.get("flow_id"))
+    if "sensor.jarvis_slovar" not in prompt:
+        CORE.prompt_replace(PROMPT_ANCHOR, PROMPT_DICT + PROMPT_ANCHOR)
+        log.info("dictionary section added to the instructions")
+    meta_set("prompt_dictionary", True)
+
+
 def meta():
     return _read_json(os.path.join(DATA_DIR, "meta.json"), {})
 
@@ -685,6 +757,17 @@ def jarvis_action(action, data):
         return {"result": res, "hint": "ok — сказал на колонке; иначе объясни причину"}
     if action == "settings":
         return get_settings()
+    if action == "dictionary":
+        word = _norm_word(data.get("slovo") or data.get("word") or "")
+        meaning = str(data.get("znachenie") or data.get("meaning") or "").strip()
+        remove = str(data.get("ubrat")).lower() in ("true", "1")
+        if not word or (not meaning and not remove):
+            found = [x for x in dictionary() if not word or _norm_word(x["word"]) == word]
+            return {"words": [f"{x['word']} — {x['meaning']}" for x in found],
+                    "hint": "это просмотр словаря, ничего не изменено"}
+        items = dictionary_set(word, "" if remove else meaning, source="voice")
+        return {"ok": True, "removed": remove, "count": len(items),
+                "hint": "скажи коротко: «Убрал из словаря»" if remove else "скажи коротко: «Записал в словарь»"}
     if action == "tv":
         return TV_SCREEN.show(data.get("chto") or data.get("kind"), data.get("zagolovok") or "", data.get("tekst") or "",
                               data.get("zapros") or "", data.get("kamera") or "",
@@ -995,6 +1078,11 @@ def scheduler():
                     except Exception as exc:  # pylint: disable=broad-except
                         log.info("publish notify: %s", exc)
                     try:
+                        publish_dictionary()
+                        ensure_prompt_dictionary()
+                    except Exception as exc:  # pylint: disable=broad-except
+                        log.info("dictionary: %s", exc)
+                    try:
                         fallback_tick()
                     except Exception as exc:  # pylint: disable=broad-except
                         log.warning("fallback: %s", exc)
@@ -1064,6 +1152,8 @@ class Handler(BaseHTTPRequestHandler):
                                         "quiet": quiet_now(), "last": _state["last"], "sent": meta()})
             if path == "/api/history":
                 return self._send(200, history())
+            if path == "/api/dictionary":
+                return self._send(200, dictionary())
             if path == "/api/core":
                 need_ha()
                 return self._send(200, CORE.overview())
@@ -1080,6 +1170,8 @@ class Handler(BaseHTTPRequestHandler):
                 saved = save_settings(body)
                 threading.Thread(target=lambda: _safe(ensure_voice_clips), daemon=True).start()
                 return self._send(200, saved)
+            if path == "/api/dictionary":
+                return self._send(200, dictionary_set(body.get("word"), body.get("meaning")))
             if path == "/api/voice/clips":
                 return self._send(200, {"listen": ensure_voice_clips(force=True)})
             if path == "/api/test/briefing":

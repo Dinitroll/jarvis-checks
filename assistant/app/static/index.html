@@ -303,6 +303,14 @@
     <div class="group icons">
       <div class="row tap" data-flow="brain"><span class="badge" style="background:var(--orange)">🧠</span><div class="body">Инструкции и модель Claude<div class="s">характер, как отвечать, что можно, модель</div></div><span class="chev">›</span></div>
     </div>
+    <div class="hdr"><span>Словарь</span><span id="dictcount"></span></div>
+    <div class="group" id="dictrows"><div class="row"><div class="body s">Загружаю…</div></div></div>
+    <div class="group" style="margin-top:10px">
+      <div class="row"><label class="k">Слово</label><input class="val" id="dword" placeholder="мазган" autocapitalize="off"></div>
+      <div class="row"><label class="k">Значит</label><input class="val" id="dmean" placeholder="кондиционер"></div>
+    </div>
+    <div class="btnrow"><button class="btn" id="dadd">Добавить в словарь</button></div>
+    <div class="ftr">Слова, которые у нас говорят по-своему: иврит, сленг, домашние названия. Можно и голосом: «Джарвис, мазган — это кондиционер» или «Джарвис, убери из словаря мазган».</div>
     <div class="hdr">Распознавание речи</div>
     <div class="group"><div class="row"><label class="k">Кто слушает</label><select class="val" id="sttsel"></select></div></div>
     <div class="ftr">ElevenLabs — облако, лучше понимает детей и шум. onnx-asr (GigaAM) — локально на Home Assistant, без интернета.</div>
@@ -340,7 +348,7 @@ $$(".tabbar button").forEach(b => b.onclick = () => {
   $$("main section").forEach(s => s.classList.toggle("on", s.id === b.dataset.tab));
   $("#title").textContent = TITLES[b.dataset.tab]; scrollTo(0, 0);
   if (b.dataset.tab === "home") loadHome();
-  if (b.dataset.tab === "core") loadCore();
+  if (b.dataset.tab === "core") { loadCore(); loadDict(); }
 });
 
 async function save(change) {
@@ -476,6 +484,24 @@ function satRow(x) {
   if (x.domain === "select") return `<div class="row"><label class="k">${name}</label><select class="val" data-ent="${esc(x.entity_id)}">${(x.options || []).map(o => `<option ${o === x.state ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
   return `<div class="row"><label class="k" style="max-width:45%">${name}</label><span class="rng" style="display:flex;flex:1;align-items:center;gap:8px"><input type="range" min="${x.min ?? 0}" max="${x.max ?? 1}" step="${x.step ?? 0.01}" value="${esc(x.state)}" data-ent="${esc(x.entity_id)}"><b style="min-width:40px;text-align:right;font-weight:500">${esc(x.state)}</b></span></div>`;
 }
+// ---------------- Словарь ----------------
+async function loadDict() {
+  try {
+    const d = await api("/api/dictionary");
+    $("#dictcount").textContent = d.length ? d.length : "";
+    $("#dictrows").innerHTML = d.length ? d.map(x => `<div class="row"><div class="body"><div class="t">${esc(x.word)}</div><div class="s">${esc(x.meaning)}${x.source === "voice" ? " · голосом" : ""}</div></div><button class="link danger" data-del="${esc(x.word)}" style="font-size:15px">Убрать</button></div>`).join("")
+      : `<div class="row"><div class="body s">Пока пусто</div></div>`;
+    $$("#dictrows [data-del]").forEach(b => b.onclick = async () => {
+      try { await api("/api/dictionary", {word: b.dataset.del, meaning: ""}); hud("Убрал", 900); loadDict(); } catch (e) { hud("Ошибка: " + e.message, 3000); }
+    });
+  } catch (e) { $("#dictrows").innerHTML = `<div class="row"><div class="body s">${esc(e.message)}</div></div>`; }
+}
+$("#dadd").onclick = async () => {
+  const word = $("#dword").value.trim(), meaning = $("#dmean").value.trim();
+  if (!word || !meaning) { hud("Напишите слово и что оно значит", 1800); return; }
+  try { await api("/api/dictionary", {word, meaning}); $("#dword").value = ""; $("#dmean").value = ""; hud("Записал", 900); loadDict(); }
+  catch (e) { hud("Ошибка: " + e.message, 3000); }
+};
 $("#sttsel").onchange = async e => {
   try { const r = await api("/api/core/stt", {engine: e.target.value}); hud("Распознавание: " + r.stt_language, 1500); } catch (err) { hud("Ошибка: " + err.message, 3000); loadCore(); }
 };
