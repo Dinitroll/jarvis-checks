@@ -271,6 +271,7 @@
       <div class="row"><label class="k">Уведомления на экране</label><select class="val" data-k="tv.notify">
         <option value="all">Все</option><option value="important">Важные и срочные</option>
         <option value="critical">Только тревоги</option><option value="off">Выключено</option></select></div>
+      <div class="row"><div class="body">Глушить, пока Джарвис слушает<div class="s">звук телевизора выключается на время разговора и сам возвращается</div></div><input type="checkbox" class="sw" id="tvmute"></div>
     </div>
     <div class="ftr">Копия уведомлений с телефона всплывает на телевизоре, только когда он включён.</div>
 
@@ -373,7 +374,7 @@ $$(".tabbar button").forEach(b => b.onclick = () => {
   $$("main section").forEach(s => s.classList.toggle("on", s.id === b.dataset.tab));
   $("#title").textContent = TITLES[b.dataset.tab]; scrollTo(0, 0);
   if (b.dataset.tab === "home") loadHome();
-  if (b.dataset.tab === "settings") loadGuard();
+  if (b.dataset.tab === "settings") { loadGuard(); loadTvMute(); }
   if (b.dataset.tab === "core") { loadCore(); loadDict(); loadSsh(); loadTiming(); }
 });
 
@@ -523,6 +524,13 @@ async function setGuard(change, msg) {
 $("#gstavit").onchange = e => setGuard({stavit: e.target.checked}, e.target.checked ? "Автопостановка включена" : "Автопостановка выключена");
 $("#gsnimaet").onchange = e => setGuard({snimaet: e.target.checked}, e.target.checked ? "Автоснятие включено" : "Автоснятие выключено");
 $("#gmin").onchange = e => { const v = parseInt(e.target.value, 10); if (v >= 1 && v <= 60) setGuard({minutes: v}, "Через " + v + " мин"); else loadGuard(); };
+
+// ---------------- Телевизор: глушить ----------------
+async function loadTvMute() { try { const r = await api("/api/tvmute"); $("#tvmute").checked = r.on; $("#tvmute").disabled = !r.exists; } catch (e) {} }
+$("#tvmute").onchange = async e => {
+  try { const r = await api("/api/tvmute", {on: e.target.checked}); $("#tvmute").checked = r.on; hud(r.on ? "Будет глушить телевизор" : "Телевизор не трогает", 1400); }
+  catch (err) { hud("Ошибка: " + err.message, 3000); loadTvMute(); }
+};
 
 // ---------------- Паузы колонки ----------------
 const VAD_RU = {aggressive: "Быстро", default: "Обычно", relaxed: "Подольше"};

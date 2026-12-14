@@ -1255,6 +1255,24 @@ def ssh_run(cmd, host=None, timeout=60):
     return {"rc": rc, "stdout": cut(out), "stderr": cut(err), "seconds": round(time.time() - started, 1)}
 
 
+TV_MUTE_AUTOMATION = "automation.dzharvis_glushit_televizor_poka_slushaet"
+
+
+def tvmute_info():
+    need_ha()
+    try:
+        st = CORE.rest("GET", f"/states/{TV_MUTE_AUTOMATION}")
+    except Exception:  # pylint: disable=broad-except
+        return {"exists": False, "on": False}
+    return {"exists": True, "on": st.get("state") == "on"}
+
+
+def tvmute_set(on):
+    need_ha()
+    HA.call_service("automation", "turn_on" if on else "turn_off", None, {"entity_id": TV_MUTE_AUTOMATION})
+    return tvmute_info()
+
+
 # --------------------------------------------------------------------------
 # Speaker timing: pause before the follow-up beep, the beep itself, end-of-speech detection
 # --------------------------------------------------------------------------
@@ -1354,6 +1372,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, guard_info())
             if path == "/api/timing":
                 return self._send(200, timing_info())
+            if path == "/api/tvmute":
+                return self._send(200, tvmute_info())
             if path == "/api/core":
                 need_ha()
                 return self._send(200, CORE.overview())
@@ -1374,6 +1394,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, guard_set(body))
             if path == "/api/timing":
                 return self._send(200, timing_set(body))
+            if path == "/api/tvmute":
+                return self._send(200, tvmute_set(bool(body.get("on"))))
             if path == "/api/ssh/run":
                 if self.client_address[0] not in INGRESS_IPS:
                     return self._send(403, {"error": "только через Home Assistant"})
