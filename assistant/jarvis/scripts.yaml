@@ -147,3 +147,5 @@ dzharvis_slovar:
       result: '{{ wait.trigger.event.data.result if wait.trigger else {''error'': ''приложение Джарвис не ответило''} }}'
   - stop: ok
     response_variable: result
+# Скрипт «Джарвис: есть ли человек в салоне» (dzharvis_chelovek_v_salone) создан в HA через API:
+# один кадр camera.salon_2 → ai_task.claude_ai_task → {ok, chelovek}. Нужен сводкам и приветствию.

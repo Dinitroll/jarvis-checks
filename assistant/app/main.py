@@ -407,6 +407,46 @@ def speak(message, force=False):
         return f"ошибка: {exc}"
 
 
+PRESENCE_SCRIPT = "dzharvis_chelovek_v_salone"
+PRESENCE_SENSOR = "binary_sensor.doma_kto_to_est_kholon"
+
+
+def person_in_salon():
+    """One camera frame of the living room → AI: is someone there? None if it could not check."""
+    res = HA.call_service("script", PRESENCE_SCRIPT, return_response=True, timeout=90) or {}
+    return bool(res.get("chelovek")) if res.get("ok") else None
+
+
+def speak_when_someone(text, what, minutes=90, every=60):
+    """Say it aloud only once the living-room camera sees a person; give up after `minutes`,
+    when nobody is home, or in quiet hours. Frames are not kept."""
+    deadline = time.time() + minutes * 60
+    while time.time() < deadline:
+        started = time.time()
+        if quiet_now():
+            log.info("%s: тихие часы, вслух не говорю", what)
+            return "тихие часы"
+        try:
+            if CORE.rest("GET", f"/states/{PRESENCE_SENSOR}").get("state") == "off":
+                log.info("%s: дома никого, вслух не говорю", what)
+                return "дома никого"
+        except Exception:  # pylint: disable=broad-except
+            pass
+        try:
+            seen = person_in_salon()
+        except Exception as exc:  # pylint: disable=broad-except
+            log.info("%s: камера: %s", what, exc)
+            seen = None
+        if seen:
+            res = speak(text)
+            log.info("%s: человек в салоне, говорю: %s", what, res)
+            _state["last"].setdefault("briefing", {})["voice"] = res
+            return res
+        time.sleep(max(5, every - (time.time() - started)))
+    log.info("%s: за %d мин никого в салоне, вслух не говорю", what, minutes)
+    return "никого не было"
+
+
 def deliver(channels, title, message, voice_text=None, links=None):
     result = {}
     if "push" in channels:
@@ -554,7 +594,11 @@ def run_briefing(channels=None, force_voice=False):
     if "push" in channels:
         result["push"] = push("Доброе утро", text)
     if "voice" in channels:
-        result["voice"] = speak(text, force=force_voice)
+        if force_voice:
+            result["voice"] = speak(text, force=True)
+        else:
+            threading.Thread(target=lambda: _safe(lambda: speak_when_someone(text, "утренняя сводка")), daemon=True).start()
+            result["voice"] = "жду человека в салоне"
     add_history("briefing", "Утренняя сводка", text)
     _state["last"]["briefing"] = {"at": datetime.datetime.now().isoformat(timespec="seconds"), "result": result}
     return {"text": text, "sent": result, "facts": facts}
