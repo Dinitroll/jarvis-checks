@@ -1153,6 +1153,61 @@ def scheduler():
 
 
 # --------------------------------------------------------------------------
+# Автоохрана: the two automations made in HA (arm when everyone left, disarm when one of us comes)
+# --------------------------------------------------------------------------
+
+GUARD = {"stavit": ("automation.avtookhrana_stavit_na_okhranu_kogda_doma_nikogo", "avtookhrana_postavit"),
+         "snimaet": ("automation.avtookhrana_snimaet_s_okhrany_kogda_prikhodit_svoi", None)}
+GUARD_PANEL = "alarm_control_panel.home_2"
+ALARM_RU = {"disarmed": "снята", "armed_away": "на охране", "armed_home": "на охране (дома)", "arming": "ставится",
+            "pending": "вход, ждёт кода", "triggered": "ТРЕВОГА", "armed_night": "ночной режим"}
+
+
+def _guard_cfg():
+    return CORE.rest("GET", f"/config/automation/config/{GUARD['stavit'][1]}")
+
+
+def guard_info():
+    need_ha()
+    def st(eid):
+        try:
+            return CORE.rest("GET", f"/states/{eid}")
+        except Exception:  # pylint: disable=broad-except
+            return {}
+    out = {}
+    for key, (eid, _) in GUARD.items():
+        x = st(eid)
+        out[key] = {"on": x.get("state") == "on", "exists": bool(x), "last": (x.get("attributes") or {}).get("last_triggered")}
+    panel = st(GUARD_PANEL).get("state")
+    out["panel"] = ALARM_RU.get(panel, panel or "неизвестно")
+    out["home"] = st(PRESENCE_SENSOR).get("state") == "on"
+    try:
+        trig = next(t for t in _guard_cfg().get("triggers", []) if t.get("id") == "ushli")
+        out["minutes"] = int((trig.get("for") or {}).get("minutes", 5))
+    except Exception:  # pylint: disable=broad-except
+        out["minutes"] = None
+    return out
+
+
+def guard_set(body):
+    need_ha()
+    for key, (eid, _) in GUARD.items():
+        if key in body:
+            HA.call_service("automation", "turn_on" if body[key] else "turn_off", None, {"entity_id": eid})
+    if body.get("minutes") is not None:
+        minutes = max(1, min(int(body["minutes"]), 60))
+        cfg = _guard_cfg()
+        for t in cfg.get("triggers", []):
+            if t.get("id") == "ushli":
+                t["for"] = {"minutes": minutes}
+        for c in cfg.get("conditions", []):
+            if c.get("entity_id") == PRESENCE_SENSOR and c.get("for"):
+                c["for"] = {"minutes": minutes}
+        CORE.rest("POST", f"/config/automation/config/{GUARD['stavit'][1]}", cfg)
+    return guard_info()
+
+
+# --------------------------------------------------------------------------
 # SSH to the satellites: the app keeps its own key; its public half goes once into
 # ~/.ssh/authorized_keys on the speaker. Only reachable through ingress (HA admin login).
 # --------------------------------------------------------------------------
@@ -1251,6 +1306,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, dictionary())
             if path == "/api/ssh":
                 return self._send(200, ssh_info())
+            if path == "/api/guard":
+                return self._send(200, guard_info())
             if path == "/api/core":
                 need_ha()
                 return self._send(200, CORE.overview())
@@ -1267,6 +1324,8 @@ class Handler(BaseHTTPRequestHandler):
                 saved = save_settings(body)
                 threading.Thread(target=lambda: _safe(ensure_voice_clips), daemon=True).start()
                 return self._send(200, saved)
+            if path == "/api/guard":
+                return self._send(200, guard_set(body))
             if path == "/api/ssh/run":
                 if self.client_address[0] not in INGRESS_IPS:
                     return self._send(403, {"error": "только через Home Assistant"})

@@ -244,6 +244,15 @@
     <div class="ftr">Тревоги приходят всегда, даже в режиме «Не беспокоить». Остальное: пылесос, лоток, поломки.</div>
     <div class="btnrow"><button class="btn" id="testpush">Проверить уведомление</button></div>
 
+    <div class="hdr">Автоохрана</div>
+    <div class="group">
+      <div class="row"><div class="body">Сейчас<div class="s" id="gstate">…</div></div></div>
+      <div class="row"><div class="body">Ставить на охрану, когда все ушли<div class="s">сначала смотрит камеры: человек в кадре — не ставит</div></div><input type="checkbox" class="sw" id="gstavit"></div>
+      <div class="row"><label class="k">Через сколько минут</label><input type="number" min="1" max="60" class="val" id="gmin"></div>
+      <div class="row"><div class="body">Снимать, когда приходит свой<div class="s">телефон в домашнем Wi‑Fi или вход в зону по GPS</div></div><input type="checkbox" class="sw" id="gsnimaet"></div>
+    </div>
+    <div class="ftr">Чьи телефоны учитываются — панель «Дом» → «Охрана» → «Телефоны семьи». Пульт, брелок и Smart Life работают как обычно.</div>
+
     <div class="hdr">Голос</div>
     <div class="group">
       <div class="row"><label class="k">Колонка</label><select class="val" data-k="voice.speaker" id="speaker"></select></div>
@@ -356,6 +365,7 @@ $$(".tabbar button").forEach(b => b.onclick = () => {
   $$("main section").forEach(s => s.classList.toggle("on", s.id === b.dataset.tab));
   $("#title").textContent = TITLES[b.dataset.tab]; scrollTo(0, 0);
   if (b.dataset.tab === "home") loadHome();
+  if (b.dataset.tab === "settings") loadGuard();
   if (b.dataset.tab === "core") { loadCore(); loadDict(); loadSsh(); }
 });
 
@@ -492,6 +502,20 @@ function satRow(x) {
   if (x.domain === "select") return `<div class="row"><label class="k">${name}</label><select class="val" data-ent="${esc(x.entity_id)}">${(x.options || []).map(o => `<option ${o === x.state ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
   return `<div class="row"><label class="k" style="max-width:45%">${name}</label><span class="rng" style="display:flex;flex:1;align-items:center;gap:8px"><input type="range" min="${x.min ?? 0}" max="${x.max ?? 1}" step="${x.step ?? 0.01}" value="${esc(x.state)}" data-ent="${esc(x.entity_id)}"><b style="min-width:40px;text-align:right;font-weight:500">${esc(x.state)}</b></span></div>`;
 }
+// ---------------- Автоохрана ----------------
+function showGuard(g) {
+  $("#gstate").textContent = "охрана: " + g.panel + " · дома " + (g.home ? "кто-то есть" : "никого");
+  $("#gstavit").checked = g.stavit.on; $("#gsnimaet").checked = g.snimaet.on;
+  $("#gmin").value = g.minutes ?? ""; $("#gmin").disabled = !g.stavit.on;
+}
+async function loadGuard() { try { showGuard(await api("/api/guard")); } catch (e) { $("#gstate").textContent = e.message; } }
+async function setGuard(change, msg) {
+  try { showGuard(await api("/api/guard", change)); hud(msg, 1200); } catch (e) { hud("Ошибка: " + e.message, 3000); loadGuard(); }
+}
+$("#gstavit").onchange = e => setGuard({stavit: e.target.checked}, e.target.checked ? "Автопостановка включена" : "Автопостановка выключена");
+$("#gsnimaet").onchange = e => setGuard({snimaet: e.target.checked}, e.target.checked ? "Автоснятие включено" : "Автоснятие выключено");
+$("#gmin").onchange = e => { const v = parseInt(e.target.value, 10); if (v >= 1 && v <= 60) setGuard({minutes: v}, "Через " + v + " мин"); else loadGuard(); };
+
 // ---------------- SSH ----------------
 let SSH = null;
 async function loadSsh() {
