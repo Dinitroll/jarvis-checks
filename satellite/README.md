@@ -25,3 +25,9 @@ cd jarvis-checks/satellite
 3. Колонку выбрать в приложении Джарвис («Настройки» → «Голос»).
 
 LVA закреплён на проверенном коммите. Обновлять LVA (`git pull`) только с проверкой, что патч ещё применяется.
+
+## Двойная проверка «Джарвиса» (против ложных срабатываний)
+`jarvis-verify-patch.py` дописывает в `linux_voice_assistant/wake_word/detection.py` вторую модель-проверку:
+«Джарвис 2» срабатывает, только если модель «Джарвис» (1) тоже услышала слово в пределах 1,5 с.
+Настройки — `verify.conf` (drop-in systemd). Каждое срабатывание пишется в журнал как `jarvis.wake: ACCEPT/REJECT/HIT` с оценками обеих моделей:
+`journalctl -u linux-voice-assistant | grep jarvis.wake`.
