@@ -335,6 +335,10 @@
       <div class="row"><div class="body">Глушить, пока Джарвис слушает<div class="s">звук телевизора выключается на время разговора и сам возвращается</div></div><input type="checkbox" class="sw" id="sattvmute"></div>
     </div>
 
+    <div class="hdr">Кнопки на колонке</div>
+    <div class="group" id="btnrows"></div>
+    <div class="ftr" id="btnnote">«Слушать», «Замолчать» и «Микрофон» срабатывают на самой колонке сразу, остальное — через Home Assistant за секунду-две. Если «Два раза» не назначено, одно нажатие срабатывает без задержки.</div>
+
     <div class="hdr">Паузы колонки</div>
     <div class="group">
       <div class="row"><label class="k" style="max-width:55%">Пауза после ответа до сигнала</label><span style="display:flex;flex:1;align-items:center;gap:8px"><input type="range" min="0" max="3" step="0.1" id="tdelay"><b id="tdelayv" style="min-width:44px;text-align:right;font-weight:500"></b></span></div>
@@ -489,10 +493,35 @@ async function loadCore() {
     await loadSats();
   } catch (e) { $("#satrows").innerHTML = `<div class="row"><div class="body s">${esc(e.message)}</div></div>`; }
 }
-let SAT = null, SATS = [], TVS = [];
+let SAT = null, SATS = [], TVS = [], ACTS = [], BTN = {}, GST = {}, LASTP = {};
+const isPreset = a => ACTS.some(x => x.id === a);
+function renderButtons(cfg) {
+  const b = cfg.buttons || {};
+  let h = "";
+  for (const [bk, bname] of Object.entries(BTN)) {
+    for (const [gk, gname] of Object.entries(GST)) {
+      const cur = (b[bk] || {})[gk] || "";
+      const custom = cur.startsWith("ask:") && !isPreset(cur);
+      const sel = custom ? "ask:" : cur;
+      h += `<div class="row"><label class="k" style="max-width:48%">${esc(bname)} · ${esc(gname.toLowerCase())}</label><select class="val" data-btn="${bk}" data-g="${gk}">${ACTS.map(a => `<option value="${esc(a.id)}" ${a.id === sel ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>`;
+      if (sel === "ask:") h += `<div class="row"><label class="k">Что спросить</label><input class="val" data-ask="${bk}.${gk}" value="${esc(custom ? cur.slice(4) : "")}" placeholder="например: включи свет на кухне"></div>`;
+    }
+  }
+  const lp = LASTP[SAT];
+  h += `<div class="row"><div class="body s">Последнее нажатие: ${lp ? esc((BTN[lp.button] || lp.button) + ", " + ((GST[lp.gesture] || lp.gesture) || "").toLowerCase() + ", " + lp.at.slice(11, 16)) : "пока не было"}</div></div>`;
+  $("#btnrows").innerHTML = h;
+  $$("#btnrows select[data-btn]").forEach(el => el.onchange = () => {
+    if (el.value === "ask:") { renderButtons({...cfg, buttons: {...b, [el.dataset.btn]: {...(b[el.dataset.btn] || {}), [el.dataset.g]: "ask:"}}}); return; }
+    saveSat({buttons: {[el.dataset.btn]: {[el.dataset.g]: el.value}}}, "Сохранено");
+  });
+  $$("#btnrows input[data-ask]").forEach(el => el.onchange = () => {
+    const [bk, gk] = el.dataset.ask.split("."); const t = el.value.trim();
+    if (t) saveSat({buttons: {[bk]: {[gk]: "ask:" + t}}}, "Сохранено");
+  });
+}
 const satCtl = () => (C ? C.satellites : []).filter(x => x.device_id === SAT);
 async function loadSats() {
-  const r = await api("/api/sats"); SATS = r.sats; TVS = r.tvs;
+  const r = await api("/api/sats"); SATS = r.sats; TVS = r.tvs; ACTS = r.actions || []; BTN = r.buttons || {}; GST = r.gestures || {}; LASTP = r.last_press || {};
   if (!SATS.find(x => x.device_id === SAT)) SAT = SATS.length ? SATS[0].device_id : null;
   const short = n => n.replace(/^Jarvis\s+/i, "");
   $("#sattabs").innerHTML = SATS.map(x => `<button data-sat="${esc(x.device_id)}" class="${x.device_id === SAT ? "on" : ""}">${esc(short(x.name))}${x.online ? "" : " · не в сети"}</button>`).join("");
@@ -523,6 +552,7 @@ function renderSat() {
   $("#sattv").innerHTML = `<option value="">нет</option>` + TVS.map(t => `<option value="${esc(t.id)}" ${t.id === cfg.tv ? "selected" : ""}>${esc(t.name)}</option>`).join("");
   $("#sattvmute").checked = cfg.tv_mute; $("#sattvmute").disabled = !cfg.tv;
   $("#sshhost").value = cfg.ssh || "";
+  renderButtons(cfg);
   loadTiming();
 }
 async function saveSat(change, msg) {

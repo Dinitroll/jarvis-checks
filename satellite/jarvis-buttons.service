@@ -1,0 +1,11 @@
+[Unit]
+Description=Jarvis: кнопки Lenovo Go
+After=linux-voice-assistant.service
+
+[Service]
+ExecStart=/home/jarvis-salon/linux-voice-assistant/.venv/bin/python -u /home/jarvis-salon/jarvis-buttons.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

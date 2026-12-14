@@ -871,6 +871,9 @@ def on_event(event_type, data):
         if data.get("domain") == "notify":
             tv_mirror(data)
         return
+    if event_type == "jarvis_button":
+        threading.Thread(target=on_button, args=(data,), daemon=True).start()
+        return
     if event_type in ("jarvis_food_response", "jarvis_checks_response"):
         slot = _waiters.get(data.get("request_id"))
         if slot:
@@ -1264,7 +1267,9 @@ def ssh_run(cmd, host=None, timeout=60, device=None):
 
 TV_MUTE_ID = "dzharvis_glushit_televizor"
 TV_MUTE_AUTOMATION = "automation.dzharvis_glushit_televizor_poka_slushaet"
-SAT_DEFAULT = {"ssh": "", "tv": "", "tv_mute": False}
+SAT_DEFAULT = {"ssh": "", "tv": "", "tv_mute": False,
+               "buttons": {"hook": {"single": "listen", "double": "", "long": ""},
+                           "teams": {"single": "stop", "double": "todo", "long": ""}}}
 
 
 def sat_list():
@@ -1298,12 +1303,23 @@ def sat_set(device, body):
             cfg[key] = str(body[key] or "").strip()
     if "tv_mute" in body:
         cfg["tv_mute"] = bool(body["tv_mute"])
+    if isinstance(body.get("buttons"), dict):
+        btns = {b: dict(g) for b, g in (cfg.get("buttons") or {}).items()}
+        for b, g in body["buttons"].items():
+            if b in BUTTON_NAMES and isinstance(g, dict):
+                btns.setdefault(b, {}).update({k: str(v or "") for k, v in g.items() if k in GESTURE_NAMES})
+        cfg["buttons"] = btns
     if cfg["ssh"] and not re.fullmatch(r"[\w.-]+@[\w.-]+", cfg["ssh"]):
         raise ValueError("адрес вида user@192.168.68.114")
     sats = dict(get_settings().get("sats") or {})
     sats[device] = cfg
     save_settings({"sats": sats})
     publish_tv_mute()
+    if "buttons" in body or "ssh" in body:
+        try:
+            publish_buttons(device)
+        except Exception as exc:  # pylint: disable=broad-except
+            log.warning("buttons: %s", exc)
     return next((x for x in sat_list() if x["device_id"] == device), cfg)
 
 
@@ -1342,6 +1358,133 @@ def tv_options():
                                                              or "televizor" in st["entity_id"] or "tv" in st["entity_id"]):
             out.append({"id": st["entity_id"], "name": st["attributes"].get("friendly_name") or st["entity_id"]})
     return out
+
+
+# --------------------------------------------------------------------------
+# Buttons on the speakerphone: jarvis-buttons.py on the satellite reads them and posts every press
+# to an HA webhook; the webhook automation fires `jarvis_button`, and the app runs the action.
+# listen / stop / mic are done on the satellite itself (fast), the rest here.
+# --------------------------------------------------------------------------
+
+BUTTON_NAMES = {"hook": "Поднять трубку", "teams": "Teams"}
+GESTURE_NAMES = {"single": "Нажать", "double": "Два раза", "long": "Подержать"}
+BUTTONS_WEBHOOK_AUTOMATION = "dzharvis_knopki_kolonok"
+BUTTON_ACTIONS = [
+    ("", "Ничего"),
+    ("listen", "Слушать (без «Джарвис»)"),
+    ("stop", "Замолчать, прервать ответ"),
+    ("mic", "Микрофон: выключить / включить"),
+    ("todo", "Что надо сделать — вслух"),
+    ("briefing", "Утренняя сводка — вслух"),
+    ("ask:Какая сейчас погода и что обещают на сегодня?", "Погода — вслух"),
+    ("ask:Что в списке покупок?", "Список покупок — вслух"),
+    ("ask:Который час?", "Сколько времени"),
+    ("ask:Всё ли в порядке дома? Коротко.", "Всё ли в порядке дома"),
+    ("tv_power", "Телевизор: включить / выключить"),
+    ("tv_mute", "Телевизор: звук выкл / вкл"),
+    ("ask:", "Спросить Джарвиса… (свой текст)"),
+]
+_last_press = {}
+
+
+def button_actions():
+    """Fixed actions plus every script and scene, for the action pickers."""
+    out = [{"id": a, "name": n} for a, n in BUTTON_ACTIONS]
+    for st in sorted(states(), key=lambda x: x["attributes"].get("friendly_name") or x["entity_id"]):
+        eid = st["entity_id"]
+        if eid.startswith("script.") and not eid.startswith("script.dzharvis_"):
+            out.append({"id": "script:" + eid, "name": "Сценарий: " + (st["attributes"].get("friendly_name") or eid)})
+        elif eid.startswith("scene."):
+            out.append({"id": "scene:" + eid, "name": "Сцена: " + (st["attributes"].get("friendly_name") or eid)})
+    return out
+
+
+def _webhook_id():
+    wid = get_settings().get("buttons_webhook")
+    if not wid:
+        wid = "jarvis_btn_" + uuid.uuid4().hex
+        save_settings({"buttons_webhook": wid})
+    return wid
+
+
+def ensure_button_webhook():
+    wid = _webhook_id()
+    cfg = {"alias": "Джарвис — кнопки колонок",
+           "description": "Создаётся приложением «Джарвис». Кнопки на колонках шлют сюда нажатия, отсюда они идут "
+                          "в приложение (событие jarvis_button). Что делает каждая кнопка — в приложении: Голос → колонка → Кнопки.",
+           "mode": "parallel", "max": 10,
+           "triggers": [{"trigger": "webhook", "webhook_id": wid, "allowed_methods": ["POST"], "local_only": True}],
+           "actions": [{"event": "jarvis_button", "event_data": {
+               "device": "{{ trigger.json.device }}", "button": "{{ trigger.json.button }}",
+               "gesture": "{{ trigger.json.gesture }}", "action": "{{ trigger.json.action }}",
+               "done": "{{ trigger.json.done }}"}}]}
+    CORE.rest("POST", f"/config/automation/config/{BUTTONS_WEBHOOK_AUTOMATION}", cfg)
+    return wid
+
+
+def publish_buttons(device):
+    """Write the button map of one satellite to the satellite (the daemon re-reads it on change)."""
+    cfg = sat_cfg(device)
+    if not cfg.get("ssh"):
+        return
+    wid = ensure_button_webhook()
+    data = {"webhook": f"{TV_SCREEN.base_url()}/api/webhook/{wid}", "device": device,
+            "map": {b: {g: (a if a in ("listen", "stop", "mic") else (a or "")) for g, a in gs.items()}
+                    for b, gs in (cfg.get("buttons") or {}).items()}}
+    blob = json.dumps(data, ensure_ascii=False)
+    user = cfg["ssh"].split("@", 1)[0]
+    res = ssh_run(f"printf %s {shlex.quote(blob)} > /home/{user}/.jarvis-buttons.json", timeout=20, device=device)
+    if res["rc"] != 0:
+        raise RuntimeError(res["stderr"].strip()[-200:])
+
+
+def _announce(device, text):
+    sat = next((x["satellite"] for x in CORE.devices() if x["device_id"] == device), None)
+    if not sat or not text:
+        return
+    HA.call_service("assist_satellite", "announce", {"message": text[:900]}, {"entity_id": sat}, timeout=120)
+
+
+def _ask_jarvis(text):
+    agent = (CORE.pipeline() or {}).get("conversation_engine") or "conversation.claude_conversation"
+    res = HA.call_service("conversation", "process", {"agent_id": agent, "text": text}, return_response=True, timeout=120) or {}
+    return (((res.get("response") or {}).get("speech") or {}).get("plain") or {}).get("speech", "")
+
+
+def run_button_action(device, action):
+    cfg = sat_cfg(device)
+    tv = cfg.get("tv")
+    if action == "todo":
+        facts = collect({**DEFAULT_SETTINGS["briefing"]["parts"], "weather": False})
+        _announce(device, _ask_jarvis("Служебное сообщение от кнопки на колонке. Коротко скажи вслух, что семье надо "
+                                      "сделать сегодня и на этой неделе, по этим данным, пустое пропусти, без вопроса в конце: "
+                                      + json.dumps(facts, ensure_ascii=False)[:6000]))
+    elif action == "briefing":
+        _announce(device, compose_briefing(collect(get_settings()["briefing"]["parts"])))
+    elif action.startswith("ask:") and action[4:].strip():
+        _announce(device, _ask_jarvis(action[4:].strip()))
+    elif action == "tv_power" and tv:
+        HA.call_service("media_player", "toggle", None, {"entity_id": tv})
+    elif action == "tv_mute" and tv:
+        muted = (CORE.rest("GET", f"/states/{tv}").get("attributes") or {}).get("is_volume_muted")
+        HA.call_service("media_player", "volume_mute", {"is_volume_muted": not muted}, {"entity_id": tv})
+    elif action.startswith("script:"):
+        HA.call_service("script", "turn_on", None, {"entity_id": action[7:]})
+    elif action.startswith("scene:"):
+        HA.call_service("scene", "turn_on", None, {"entity_id": action[6:]})
+
+
+def on_button(data):
+    device = data.get("device") or ""
+    _last_press[device] = {"button": data.get("button"), "gesture": data.get("gesture"), "action": data.get("action"),
+                           "at": datetime.datetime.now().isoformat(timespec="seconds")}
+    action = data.get("action") or ""
+    if str(data.get("done")).lower() in ("true", "1") or action in ("", "listen", "stop", "mic"):
+        return
+    try:
+        run_button_action(device, action)
+    except Exception:  # pylint: disable=broad-except
+        log.exception("button action %s", action)
 
 
 # --------------------------------------------------------------------------
@@ -1448,7 +1591,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/guard":
                 return self._send(200, guard_info())
             if path == "/api/sats":
-                return self._send(200, {"sats": sat_list(), "tvs": tv_options()})
+                return self._send(200, {"sats": sat_list(), "tvs": tv_options(), "actions": button_actions(),
+                                        "buttons": BUTTON_NAMES, "gestures": GESTURE_NAMES, "last_press": _last_press})
             if path == "/api/core":
                 need_ha()
                 return self._send(200, CORE.overview())
@@ -1544,7 +1688,7 @@ def main():
             token = None
     if token:
         HA = HAClient(token, on_event=on_event,
-                      event_type=["jarvis_request", "jarvis_food_response", "jarvis_checks_response", "call_service"])
+                      event_type=["jarvis_request", "jarvis_food_response", "jarvis_checks_response", "call_service", "jarvis_button"])
         CORE = Core(HA, on_voice_change=lambda: threading.Thread(
             target=lambda: _safe(lambda: ensure_voice_clips(force=True)), daemon=True).start())
         TV_SCREEN = TV(HA, CONFIG_ROOT, MEDIA_ROOT, ask_app, get_settings)
