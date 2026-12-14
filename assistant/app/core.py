@@ -99,6 +99,7 @@ class Core:
         reg = self.ha.request({"type": "config/entity_registry/list"})
         devices = {e["device_id"] for e in reg if e["entity_id"].startswith("assist_satellite.") and e.get("device_id")}
         sts = {s["entity_id"]: s for s in self.ha.request({"type": "get_states"})}
+        names = self.device_names(devices)
         out = []
         for e in reg:
             eid = e["entity_id"]
@@ -110,10 +111,29 @@ class Core:
                 continue
             a = st["attributes"]
             out.append({"entity_id": eid, "domain": domain, "name": a.get("friendly_name") or eid, "state": st["state"],
+                        "device_id": e.get("device_id"), "device_name": names.get(e.get("device_id"), ""),
                         "options": a.get("options"), "min": a.get("min"), "max": a.get("max"), "step": a.get("step"),
                         "unit": a.get("unit_of_measurement")})
         out.sort(key=lambda x: ({"select": 0, "number": 1, "switch": 2}[x["domain"]], x["name"]))
         return out
+
+    def device_names(self, ids):
+        out = {}
+        for d in self.ha.request({"type": "config/device_registry/list"}):
+            if d["id"] in ids:
+                out[d["id"]] = d.get("name_by_user") or d.get("name") or d["id"]
+        return out
+
+    def devices(self):
+        """Voice satellites: [{device_id, name, satellite, online}] in name order."""
+        reg = self.ha.request({"type": "config/entity_registry/list"})
+        sats = {e["device_id"]: e["entity_id"] for e in reg
+                if e["entity_id"].startswith("assist_satellite.") and e.get("device_id") and not e.get("disabled_by")}
+        names = self.device_names(set(sats))
+        sts = {s["entity_id"]: s["state"] for s in self.ha.request({"type": "get_states"})}
+        out = [{"device_id": d, "name": names.get(d, d), "satellite": sat,
+                "online": sts.get(sat) not in (None, "unavailable", "unknown")} for d, sat in sats.items()]
+        return sorted(out, key=lambda x: x["name"])
 
     # ------------------------------------------------------------- overview
     def overview(self):
@@ -127,6 +147,7 @@ class Core:
             "stt": [{"id": p["engine_id"], "name": sts.get(p["engine_id"]) or p["engine_id"],
                      "languages": p.get("supported_languages", [])} for p in stt],
             "satellites": self.satellites(),
+            "devices": self.devices(),
         }
 
     def set_stt(self, engine):

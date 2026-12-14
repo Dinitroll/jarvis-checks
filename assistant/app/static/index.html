@@ -271,9 +271,8 @@
       <div class="row"><label class="k">Уведомления на экране</label><select class="val" data-k="tv.notify">
         <option value="all">Все</option><option value="important">Важные и срочные</option>
         <option value="critical">Только тревоги</option><option value="off">Выключено</option></select></div>
-      <div class="row"><div class="body">Глушить, пока Джарвис слушает<div class="s">звук телевизора выключается на время разговора и сам возвращается</div></div><input type="checkbox" class="sw" id="tvmute"></div>
     </div>
-    <div class="ftr">Копия уведомлений с телефона всплывает на телевизоре, только когда он включён.</div>
+    <div class="ftr">Копия уведомлений с телефона всплывает на телевизоре, только когда он включён. Глушить телевизор на время разговора — во вкладке «Голос», у каждой колонки свой телевизор.</div>
 
     <div class="hdr">Запасной вариант</div>
     <div class="group">
@@ -324,10 +323,17 @@
     <div class="hdr">Распознавание речи</div>
     <div class="group"><div class="row"><label class="k">Кто слушает</label><select class="val" id="sttsel"></select></div></div>
     <div class="ftr">ElevenLabs — облако, лучше понимает детей и шум. onnx-asr (GigaAM) — локально на Home Assistant, без интернета.</div>
-    <div class="hdr">Колонка</div>
+    <div class="hdr">Колонки</div>
+    <div class="seg" id="sattabs"></div>
     <div class="group" id="satrows"><div class="row"><div class="body s">Загружаю…</div></div></div>
-    <div class="ftr">«Определение окончания разговора»: relaxed — ждёт дольше, прежде чем закончить слушать. «Чувствительность» слова-активатора: выше — реже ложные срабатывания, но может не услышать.</div>
+    <div class="ftr">«Определение окончания разговора»: relaxed — ждёт дольше, прежде чем закончить слушать. «Чувствительность» слова-активатора: выше — реже ложные срабатывания, но может не услышать. Шумоподавление: Low/Medium глушат фон (телевизор), High/Max могут хуже слышать тихий голос.</div>
     <div class="btnrow"><button class="btn" id="testvoice2">Сказать проверочную фразу</button></div>
+
+    <div class="hdr">Телевизор рядом</div>
+    <div class="group">
+      <div class="row"><label class="k">Телевизор в этой комнате</label><select class="val" id="sattv"></select></div>
+      <div class="row"><div class="body">Глушить, пока Джарвис слушает<div class="s">звук телевизора выключается на время разговора и сам возвращается</div></div><input type="checkbox" class="sw" id="sattvmute"></div>
+    </div>
 
     <div class="hdr">Паузы колонки</div>
     <div class="group">
@@ -339,7 +345,7 @@
 
     <div class="hdr">Доступ к колонке (SSH)</div>
     <div class="group">
-      <div class="row"><label class="k">Адрес</label><input class="val" data-k="ssh.host" placeholder="jarvis-salon@192.168.68.114" autocapitalize="off"></div>
+      <div class="row"><label class="k">Адрес</label><input class="val" id="sshhost" placeholder="user@192.168.68.114" autocapitalize="off"></div>
       <div class="row"><div class="body"><div class="t">Ключ приложения</div><div class="s" id="sshkey">…</div></div></div>
     </div>
     <div class="btnrow"><button class="btn" id="sshcopy">Скопировать команду</button><button class="btn" id="sshtest">Проверить</button></div>
@@ -374,8 +380,8 @@ $$(".tabbar button").forEach(b => b.onclick = () => {
   $$("main section").forEach(s => s.classList.toggle("on", s.id === b.dataset.tab));
   $("#title").textContent = TITLES[b.dataset.tab]; scrollTo(0, 0);
   if (b.dataset.tab === "home") loadHome();
-  if (b.dataset.tab === "settings") { loadGuard(); loadTvMute(); }
-  if (b.dataset.tab === "core") { loadCore(); loadDict(); loadSsh(); loadTiming(); }
+  if (b.dataset.tab === "settings") loadGuard();
+  if (b.dataset.tab === "core") { loadCore(); loadDict(); loadSsh(); }
 });
 
 async function save(change) {
@@ -480,32 +486,59 @@ async function loadCore() {
   try {
     C = await api("/api/core");
     $("#sttsel").innerHTML = C.stt.map(p => `<option value="${esc(p.id)}" ${p.id === C.pipeline.stt_engine ? "selected" : ""}>${esc(p.name)}</option>`).join("");
-    // Our own «Джарвис» models sit in a wake word slot; pick one or turn it off
-    // only wake word slots (they offer no_wake_word), not the assistant select whose pipeline is also called «Джарвис»
-    const wws = C.satellites.filter(x => x.domain === "select" && (x.options || []).includes("no_wake_word") && x.options.some(o => /Джарвис/.test(o)));
-    const jw = wws.find(x => /Джарвис/.test(x.state)) || wws[wws.length - 1];
-    const jwOpts = jw ? jw.options.filter(o => /Джарвис/.test(o)) : [];
-    const jwName = o => o.replace(/\s*\(OWW\)/, "").replace(/^Джарвис$/, "Джарвис (модель 1)").replace(/^Джарвис (\d+)$/, "Джарвис (модель $1)");
-    const jwRow = jw ? `<div class="row"><label class="k">Отзываться на «Джарвис»</label><select class="val" id="jwsel"><option value="no_wake_word" ${jwOpts.includes(jw.state) ? "" : "selected"}>Выключено</option>${jwOpts.map(o => `<option value="${esc(o)}" ${o === jw.state ? "selected" : ""}>${esc(jwName(o))}</option>`).join("")}</select></div>` : "";
-    $("#satrows").innerHTML = jwRow + (C.satellites.filter(x => !/timer_ringing/.test(x.entity_id)).map(satRow).join("") || `<div class="row"><div class="body s">Колонка не в сети</div></div>`);
-    if (jw) $("#jwsel").onchange = async e => {
-      try { await api("/api/core/entity", {entity_id: jw.entity_id, value: e.target.value}); hud(e.target.value === "no_wake_word" ? "«Джарвис» выключен" : jwName(e.target.value), 1200); loadCore(); }
-      catch (err) { hud("Ошибка: " + err.message, 3000); loadCore(); }
-    };
-    $$("#satrows [data-ent]").forEach(el => el.onchange = async () => {
-      const v = el.type === "checkbox" ? el.checked : el.value;
-      try { await api("/api/core/entity", {entity_id: el.dataset.ent, value: v}); hud("Сохранено", 900); } catch (e) { hud("Ошибка: " + e.message, 3000); loadCore(); }
-    });
-    $$("#satrows input[type=range]").forEach(el => el.oninput = () => { const b = el.parentElement.querySelector("b"); if (b) b.textContent = el.value; });
+    await loadSats();
   } catch (e) { $("#satrows").innerHTML = `<div class="row"><div class="body s">${esc(e.message)}</div></div>`; }
 }
+let SAT = null, SATS = [], TVS = [];
+const satCtl = () => (C ? C.satellites : []).filter(x => x.device_id === SAT);
+async function loadSats() {
+  const r = await api("/api/sats"); SATS = r.sats; TVS = r.tvs;
+  if (!SATS.find(x => x.device_id === SAT)) SAT = SATS.length ? SATS[0].device_id : null;
+  const short = n => n.replace(/^Jarvis\s+/i, "");
+  $("#sattabs").innerHTML = SATS.map(x => `<button data-sat="${esc(x.device_id)}" class="${x.device_id === SAT ? "on" : ""}">${esc(short(x.name))}${x.online ? "" : " · не в сети"}</button>`).join("");
+  $("#sattabs").style.display = SATS.length > 1 ? "" : "none";
+  $$("#sattabs button").forEach(b => b.onclick = () => { SAT = b.dataset.sat; $$("#sattabs button").forEach(x => x.classList.toggle("on", x === b)); renderSat(); });
+  renderSat();
+}
+function renderSat() {
+  const cfg = SATS.find(x => x.device_id === SAT);
+  if (!cfg) { $("#satrows").innerHTML = `<div class="row"><div class="body s">Колонок нет</div></div>`; return; }
+    // Our own «Джарвис» models sit in a wake word slot; pick one or turn it off
+  // only wake word slots (they offer no_wake_word), not the assistant select whose pipeline is also called «Джарвис»
+  const wws = satCtl().filter(x => x.domain === "select" && (x.options || []).includes("no_wake_word") && x.options.some(o => /Джарвис/.test(o)));
+  const jw = wws.find(x => /Джарвис/.test(x.state)) || wws[wws.length - 1];
+  const jwOpts = jw ? jw.options.filter(o => /Джарвис/.test(o)) : [];
+  const jwName = o => o.replace(/\s*\(OWW\)/, "").replace(/^Джарвис$/, "Джарвис (модель 1)").replace(/^Джарвис (\d+)$/, "Джарвис (модель $1)");
+  const jwRow = jw ? `<div class="row"><label class="k">Отзываться на «Джарвис»</label><select class="val" id="jwsel"><option value="no_wake_word" ${jwOpts.includes(jw.state) ? "" : "selected"}>Выключено</option>${jwOpts.map(o => `<option value="${esc(o)}" ${o === jw.state ? "selected" : ""}>${esc(jwName(o))}</option>`).join("")}</select></div>` : "";
+  $("#satrows").innerHTML = jwRow + (satCtl().filter(x => !/timer_ringing/.test(x.entity_id)).map(satRow).join("") || `<div class="row"><div class="body s">Колонка не в сети</div></div>`);
+  if (jw) $("#jwsel").onchange = async e => {
+    try { await api("/api/core/entity", {entity_id: jw.entity_id, value: e.target.value}); hud(e.target.value === "no_wake_word" ? "«Джарвис» выключен" : jwName(e.target.value), 1200); loadCore(); }
+    catch (err) { hud("Ошибка: " + err.message, 3000); loadCore(); }
+  };
+  $$("#satrows [data-ent]").forEach(el => el.onchange = async () => {
+    const v = el.type === "checkbox" ? el.checked : el.value;
+    try { await api("/api/core/entity", {entity_id: el.dataset.ent, value: v}); hud("Сохранено", 900); } catch (e) { hud("Ошибка: " + e.message, 3000); loadCore(); }
+  });
+  $$("#satrows input[type=range]").forEach(el => el.oninput = () => { const b = el.parentElement.querySelector("b"); if (b) b.textContent = el.value; });
+  $("#sattv").innerHTML = `<option value="">нет</option>` + TVS.map(t => `<option value="${esc(t.id)}" ${t.id === cfg.tv ? "selected" : ""}>${esc(t.name)}</option>`).join("");
+  $("#sattvmute").checked = cfg.tv_mute; $("#sattvmute").disabled = !cfg.tv;
+  $("#sshhost").value = cfg.ssh || "";
+  loadTiming();
+}
+async function saveSat(change, msg) {
+  try { const r = await api("/api/sats", {...change, device: SAT}); const i = SATS.findIndex(x => x.device_id === SAT); if (i >= 0) SATS[i] = {...SATS[i], ...r}; renderSat(); hud(msg, 1200); }
+  catch (e) { hud("Ошибка: " + e.message, 3000); loadSats(); }
+}
+$("#sattv").onchange = e => saveSat({tv: e.target.value, ...(e.target.value ? {} : {tv_mute: false})}, e.target.value ? "Телевизор выбран" : "Без телевизора");
+$("#sattvmute").onchange = e => saveSat({tv_mute: e.target.checked}, e.target.checked ? "Будет глушить телевизор" : "Телевизор не трогает");
+$("#sshhost").onchange = e => saveSat({ssh: e.target.value}, "Адрес сохранён");
 const SAT_RU = {"Mic Noise Suppression": "Шумоподавление микрофона", "Voice pipeline": "Режим конвейера", "Wake word 2": "Второе слово-активатор",
   "Assistant 2": "Ассистент для второго слова", "Mic Auto Gain": "Автоусиление микрофона", "Mic Volume": "Громкость микрофона",
   "Stop Word Sensitivity": "Чувствительность «стоп»", "Wake Word 1 Sensitivity": "Чувствительность слова-активатора",
   "Wake Word 2 Sensitivity": "Чувствительность второго слова", "Mute": "Выключить микрофон (не слышит «Джарвис»)", "Thinking Sound": "Звук «думаю»",
   "Фраза активации": "Слово-активатор"};
 function satRow(x) {
-  const short = x.name.replace(/^Jarvis Salon\s*/, "") || x.name;
+  const short = (x.device_name && x.name.startsWith(x.device_name) ? x.name.slice(x.device_name.length).trim() : x.name.replace(/^Jarvis Salon\s*/, "")) || x.name;
   const name = esc(SAT_RU[short] || short);
   if (x.domain === "switch") return `<div class="row"><div class="body">${name}</div><input type="checkbox" class="sw" data-ent="${esc(x.entity_id)}" ${x.state === "on" ? "checked" : ""}></div>`;
   if (x.domain === "select") return `<div class="row"><label class="k">${name}</label><select class="val" data-ent="${esc(x.entity_id)}">${(x.options || []).map(o => `<option ${o === x.state ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
@@ -525,13 +558,6 @@ $("#gstavit").onchange = e => setGuard({stavit: e.target.checked}, e.target.chec
 $("#gsnimaet").onchange = e => setGuard({snimaet: e.target.checked}, e.target.checked ? "Автоснятие включено" : "Автоснятие выключено");
 $("#gmin").onchange = e => { const v = parseInt(e.target.value, 10); if (v >= 1 && v <= 60) setGuard({minutes: v}, "Через " + v + " мин"); else loadGuard(); };
 
-// ---------------- Телевизор: глушить ----------------
-async function loadTvMute() { try { const r = await api("/api/tvmute"); $("#tvmute").checked = r.on; $("#tvmute").disabled = !r.exists; } catch (e) {} }
-$("#tvmute").onchange = async e => {
-  try { const r = await api("/api/tvmute", {on: e.target.checked}); $("#tvmute").checked = r.on; hud(r.on ? "Будет глушить телевизор" : "Телевизор не трогает", 1400); }
-  catch (err) { hud("Ошибка: " + err.message, 3000); loadTvMute(); }
-};
-
 // ---------------- Паузы колонки ----------------
 const VAD_RU = {aggressive: "Быстро", default: "Обычно", relaxed: "Подольше"};
 let T = null;
@@ -541,10 +567,10 @@ function showTiming(t) {
   $("#tbeep").checked = t.beep;
   $("#tvad").innerHTML = (t.vad_options || []).map(o => `<option value="${esc(o)}" ${o === t.vad ? "selected" : ""}>${esc(VAD_RU[o] || o)}</option>`).join("");
 }
-async function loadTiming() { try { showTiming(await api("/api/timing")); } catch (e) { $("#tnote").textContent = e.message; } }
+async function loadTiming() { if (!SAT) return; const d = SAT; try { const t = await api("/api/timing", {device: d, read: true}); if (d === SAT) showTiming(t); } catch (e) { $("#tnote").textContent = e.message; } }
 async function setTiming(change, msg) {
   hud(change.vad ? "Сохраняю…" : "Перезапускаю колонку…", 0);
-  try { showTiming(await api("/api/timing", change)); hud(msg, 1400); } catch (e) { hud("Ошибка: " + e.message, 4000); loadTiming(); }
+  try { showTiming(await api("/api/timing", {...change, device: SAT})); hud(msg, 1400); } catch (e) { hud("Ошибка: " + e.message, 4000); loadTiming(); }
 }
 $("#tdelay").oninput = e => { $("#tdelayv").textContent = parseFloat(e.target.value).toFixed(1) + " с"; };
 $("#tdelay").onchange = e => setTiming({delay: parseFloat(e.target.value)}, "Пауза " + parseFloat(e.target.value).toFixed(1) + " с");
@@ -563,7 +589,7 @@ $("#sshcopy").onclick = async () => {
 };
 $("#sshtest").onclick = async () => {
   hud("Проверяю…", 0);
-  try { const r = await api("/api/ssh/run", {cmd: "hostname; uptime -p", timeout: 15}); hud(r.rc === 0 ? "Есть доступ: " + r.stdout.trim().replace(/\n/g, ", ") : "Нет доступа: " + (r.stderr.trim().split("\n").pop() || r.rc), 5000); }
+  try { const r = await api("/api/ssh/run", {cmd: "hostname; uptime -p", timeout: 15, device: SAT}); hud(r.rc === 0 ? "Есть доступ: " + r.stdout.trim().replace(/\n/g, ", ") : "Нет доступа: " + (r.stderr.trim().split("\n").pop() || r.rc), 5000); }
   catch (e) { hud("Ошибка: " + e.message, 4000); }
 };
 

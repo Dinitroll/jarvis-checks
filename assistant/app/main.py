@@ -67,6 +67,7 @@ DEFAULT_SETTINGS = {
     "fallback": {"enabled": True, "stt": "", "tts": ""},
     "tv": {"entity": "", "base_url": "", "shopping": "todo.shopping_list", "notify": "all"},
     "ssh": {"host": "jarvis-salon@192.168.68.114"},
+    "sats": {},
 }
 DAY_NAMES = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
@@ -1235,8 +1236,10 @@ def ssh_info():
                        " >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"}
 
 
-def ssh_run(cmd, host=None, timeout=60):
+def ssh_run(cmd, host=None, timeout=60, device=None):
     ssh_key()
+    if not host and device:
+        host = sat_cfg(device).get("ssh")
     host = host or get_settings()["ssh"].get("host")
     if not host or not re.fullmatch(r"[\w.-]+@[\w.-]+", host):
         raise ValueError("адрес вида user@192.168.68.114")
@@ -1255,22 +1258,90 @@ def ssh_run(cmd, host=None, timeout=60):
     return {"rc": rc, "stdout": cut(out), "stderr": cut(err), "seconds": round(time.time() - started, 1)}
 
 
+# --------------------------------------------------------------------------
+# Per-satellite settings: SSH address, TV in the same room and whether to mute it while listening
+# --------------------------------------------------------------------------
+
+TV_MUTE_ID = "dzharvis_glushit_televizor"
 TV_MUTE_AUTOMATION = "automation.dzharvis_glushit_televizor_poka_slushaet"
+SAT_DEFAULT = {"ssh": "", "tv": "", "tv_mute": False}
 
 
-def tvmute_info():
+def sat_list():
+    """Satellites from HA with their settings. The first time, the old single-speaker settings
+    (SSH address, the living-room TV and its mute automation) go to the satellite that has them."""
     need_ha()
-    try:
-        st = CORE.rest("GET", f"/states/{TV_MUTE_AUTOMATION}")
-    except Exception:  # pylint: disable=broad-except
-        return {"exists": False, "on": False}
-    return {"exists": True, "on": st.get("state") == "on"}
+    devices = CORE.devices()
+    stored = get_settings().get("sats") or {}
+    if not stored and devices:
+        old_host = get_settings()["ssh"].get("host") or ""
+        try:
+            muted = CORE.rest("GET", f"/states/{TV_MUTE_AUTOMATION}").get("state") == "on"
+        except Exception:  # pylint: disable=broad-except
+            muted = False
+        first = next((d for d in devices if "salon" in d["satellite"]), devices[0])
+        stored = {first["device_id"]: {"ssh": old_host, "tv": "media_player.televizor", "tv_mute": muted}}
+        save_settings({"sats": stored})
+    return [{**d, **{**SAT_DEFAULT, **stored.get(d["device_id"], {})}} for d in devices]
 
 
-def tvmute_set(on):
-    need_ha()
-    HA.call_service("automation", "turn_on" if on else "turn_off", None, {"entity_id": TV_MUTE_AUTOMATION})
-    return tvmute_info()
+def sat_cfg(device):
+    return {**SAT_DEFAULT, **(get_settings().get("sats") or {}).get(device, {})}
+
+
+def sat_set(device, body):
+    if not device:
+        raise ValueError("какая колонка?")
+    cfg = sat_cfg(device)
+    for key in ("ssh", "tv"):
+        if key in body:
+            cfg[key] = str(body[key] or "").strip()
+    if "tv_mute" in body:
+        cfg["tv_mute"] = bool(body["tv_mute"])
+    if cfg["ssh"] and not re.fullmatch(r"[\w.-]+@[\w.-]+", cfg["ssh"]):
+        raise ValueError("адрес вида user@192.168.68.114")
+    sats = dict(get_settings().get("sats") or {})
+    sats[device] = cfg
+    save_settings({"sats": sats})
+    publish_tv_mute()
+    return next((x for x in sat_list() if x["device_id"] == device), cfg)
+
+
+def publish_tv_mute():
+    """One automation for every satellite: while it listens, mute the TV of its room, then unmute."""
+    tvmap = {x["satellite"]: x["tv"] for x in sat_list() if x["tv_mute"] and x["tv"]}
+    cfg = {
+        "alias": "Джарвис — глушит телевизор, пока слушает",
+        "description": "Создаётся приложением «Джарвис» (Голос → колонка → Телевизор рядом), правьте там. Когда колонка "
+                       "начинает слушать, выключает звук телевизора в её комнате и включает обратно через 2 секунды "
+                       "после конца разговора. Если звук был выключен заранее, не трогает.",
+        "mode": "parallel", "max": 5, "max_exceeded": "silent",
+        "triggers": [{"trigger": "state", "entity_id": sorted(tvmap) or ["assist_satellite.none"], "to": "listening"}],
+        "variables": {"tvmap": tvmap, "tv": "{{ tvmap.get(trigger.entity_id, '') }}", "sat": "{{ trigger.entity_id }}"},
+        "conditions": [{"condition": "template",
+                        "value_template": "{{ tv != '' and is_state(tv, 'on') and not is_state_attr(tv, 'is_volume_muted', true) }}"}],
+        "actions": [
+            {"action": "media_player.volume_mute", "target": {"entity_id": "{{ tv }}"}, "data": {"is_volume_muted": True},
+             "continue_on_error": True},
+            {"repeat": {"sequence": [{"delay": {"seconds": 1}}],
+                        "until": [{"condition": "template", "value_template":
+                                   "{{ repeat.index > 300 or (is_state(sat, 'idle') and (now() - states[sat].last_changed).total_seconds() >= 2) }}"}]}},
+            {"action": "media_player.volume_mute", "target": {"entity_id": "{{ tv }}"}, "data": {"is_volume_muted": False},
+             "continue_on_error": True},
+        ],
+    }
+    CORE.rest("POST", f"/config/automation/config/{TV_MUTE_ID}", cfg)
+    time.sleep(1)
+    HA.call_service("automation", "turn_on" if tvmap else "turn_off", None, {"entity_id": TV_MUTE_AUTOMATION})
+
+
+def tv_options():
+    out = []
+    for st in states():
+        if st["entity_id"].startswith("media_player.") and (st["attributes"].get("device_class") == "tv"
+                                                             or "televizor" in st["entity_id"] or "tv" in st["entity_id"]):
+            out.append({"id": st["entity_id"], "name": st["attributes"].get("friendly_name") or st["entity_id"]})
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -1279,18 +1350,24 @@ def tvmute_set(on):
 
 TIMING_CONF = "/etc/systemd/system/linux-voice-assistant.service.d/timing.conf"
 TIMING_DEFAULTS = {"delay": 1.5, "beep": True}  # what the Jarvis patch of LVA uses when nothing is set
-VAD_ENTITY = "select.jarvis_salon_finished_speaking_detection_2"
 
 
-def timing_info():
-    res = ssh_run("systemctl show linux-voice-assistant -p Environment --value", timeout=15)
+def _vad_entity(device):
+    for x in CORE.satellites():
+        if x["device_id"] == device and x["domain"] == "select" and set(x.get("options") or []) >= {"default", "relaxed"}:
+            return x["entity_id"]
+    return None
+
+
+def timing_info(device):
+    res = ssh_run("systemctl show linux-voice-assistant -p Environment --value", timeout=15, device=device)
     if res["rc"] != 0:
         raise RuntimeError("колонка не отвечает: " + (res["stderr"].strip().splitlines() or ["?"])[-1])
     env = dict(x.split("=", 1) for x in shlex.split(res["stdout"]) if "=" in x)
     out = {"delay": float(env.get("CONTINUE_CONVERSATION_DELAY", TIMING_DEFAULTS["delay"])),
            "beep": env.get("ENABLE_CONTINUE_CONVERSATION_SOUND", "1") != "0"}
     try:
-        vad = CORE.rest("GET", f"/states/{VAD_ENTITY}")
+        vad = CORE.rest("GET", f"/states/{_vad_entity(device)}")
         out["vad"] = vad.get("state")
         out["vad_options"] = (vad.get("attributes") or {}).get("options") or []
     except Exception:  # pylint: disable=broad-except
@@ -1298,12 +1375,12 @@ def timing_info():
     return out
 
 
-def timing_set(body):
+def timing_set(device, body):
     need_ha()
     if "vad" in body and body["vad"]:
-        HA.call_service("select", "select_option", {"option": body["vad"]}, {"entity_id": VAD_ENTITY})
+        HA.call_service("select", "select_option", {"option": body["vad"]}, {"entity_id": _vad_entity(device)})
     if "delay" in body or "beep" in body:
-        cur = timing_info()
+        cur = timing_info(device)
         delay = round(max(0.0, min(float(body.get("delay", cur["delay"])), 5.0)), 2)
         beep = bool(body.get("beep", cur["beep"]))
         conf = ("[Service]\n# Задаётся из приложения «Джарвис» → Голос → Паузы колонки\n"
@@ -1311,10 +1388,10 @@ def timing_set(body):
                 f"Environment=ENABLE_CONTINUE_CONVERSATION_SOUND={1 if beep else 0}\n")
         cmd = (f"printf %s {shlex.quote(conf)} | sudo tee {TIMING_CONF} >/dev/null && sudo systemctl daemon-reload "
                "&& sudo systemctl restart linux-voice-assistant && sleep 3 && systemctl is-active linux-voice-assistant")
-        res = ssh_run(cmd, timeout=60)
+        res = ssh_run(cmd, timeout=60, device=device)
         if res["rc"] != 0:
             raise RuntimeError("не сохранилось на колонке: " + (res["stderr"].strip() or res["stdout"].strip())[-200:])
-    return timing_info()
+    return timing_info(device)
 
 
 # --------------------------------------------------------------------------
@@ -1370,10 +1447,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, ssh_info())
             if path == "/api/guard":
                 return self._send(200, guard_info())
-            if path == "/api/timing":
-                return self._send(200, timing_info())
-            if path == "/api/tvmute":
-                return self._send(200, tvmute_info())
+            if path == "/api/sats":
+                return self._send(200, {"sats": sat_list(), "tvs": tv_options()})
             if path == "/api/core":
                 need_ha()
                 return self._send(200, CORE.overview())
@@ -1393,13 +1468,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/guard":
                 return self._send(200, guard_set(body))
             if path == "/api/timing":
-                return self._send(200, timing_set(body))
-            if path == "/api/tvmute":
-                return self._send(200, tvmute_set(bool(body.get("on"))))
+                if body.get("read"):
+                    return self._send(200, timing_info(body.get("device")))
+                return self._send(200, timing_set(body.get("device"), body))
+            if path == "/api/sats":
+                return self._send(200, sat_set(body.get("device"), body))
             if path == "/api/ssh/run":
                 if self.client_address[0] not in INGRESS_IPS:
                     return self._send(403, {"error": "только через Home Assistant"})
-                return self._send(200, ssh_run(body.get("cmd") or "true", body.get("host"), body.get("timeout")))
+                return self._send(200, ssh_run(body.get("cmd") or "true", body.get("host"), body.get("timeout"), body.get("device")))
             if path == "/api/dictionary":
                 return self._send(200, dictionary_set(body.get("word"), body.get("meaning")))
             if path == "/api/voice/clips":
