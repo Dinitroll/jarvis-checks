@@ -328,6 +328,14 @@
     <div class="ftr">«Определение окончания разговора»: relaxed — ждёт дольше, прежде чем закончить слушать. «Чувствительность» слова-активатора: выше — реже ложные срабатывания, но может не услышать.</div>
     <div class="btnrow"><button class="btn" id="testvoice2">Сказать проверочную фразу</button></div>
 
+    <div class="hdr">Паузы колонки</div>
+    <div class="group">
+      <div class="row"><label class="k" style="max-width:55%">Пауза после ответа до сигнала</label><span style="display:flex;flex:1;align-items:center;gap:8px"><input type="range" min="0" max="3" step="0.1" id="tdelay"><b id="tdelayv" style="min-width:44px;text-align:right;font-weight:500"></b></span></div>
+      <div class="row"><div class="body">Сигнал, когда снова слушает<div class="s">после ответа с вопросом</div></div><input type="checkbox" class="sw" id="tbeep"></div>
+      <div class="row"><label class="k">Ждать, пока договорю</label><select class="val" id="tvad"></select></div>
+    </div>
+    <div class="ftr" id="tnote">Пауза и сигнал применяются перезапуском колонки (секунд 5, в это время она не слышит). «Ждать, пока договорю»: «быстро» — отвечает сразу после короткой паузы в речи, но может перебить; «подольше» — ждёт дольше.</div>
+
     <div class="hdr">Доступ к колонке (SSH)</div>
     <div class="group">
       <div class="row"><label class="k">Адрес</label><input class="val" data-k="ssh.host" placeholder="jarvis-salon@192.168.68.114" autocapitalize="off"></div>
@@ -366,7 +374,7 @@ $$(".tabbar button").forEach(b => b.onclick = () => {
   $("#title").textContent = TITLES[b.dataset.tab]; scrollTo(0, 0);
   if (b.dataset.tab === "home") loadHome();
   if (b.dataset.tab === "settings") loadGuard();
-  if (b.dataset.tab === "core") { loadCore(); loadDict(); loadSsh(); }
+  if (b.dataset.tab === "core") { loadCore(); loadDict(); loadSsh(); loadTiming(); }
 });
 
 async function save(change) {
@@ -515,6 +523,25 @@ async function setGuard(change, msg) {
 $("#gstavit").onchange = e => setGuard({stavit: e.target.checked}, e.target.checked ? "Автопостановка включена" : "Автопостановка выключена");
 $("#gsnimaet").onchange = e => setGuard({snimaet: e.target.checked}, e.target.checked ? "Автоснятие включено" : "Автоснятие выключено");
 $("#gmin").onchange = e => { const v = parseInt(e.target.value, 10); if (v >= 1 && v <= 60) setGuard({minutes: v}, "Через " + v + " мин"); else loadGuard(); };
+
+// ---------------- Паузы колонки ----------------
+const VAD_RU = {aggressive: "Быстро", default: "Обычно", relaxed: "Подольше"};
+let T = null;
+function showTiming(t) {
+  T = t;
+  $("#tdelay").value = t.delay; $("#tdelayv").textContent = t.delay.toFixed(1) + " с";
+  $("#tbeep").checked = t.beep;
+  $("#tvad").innerHTML = (t.vad_options || []).map(o => `<option value="${esc(o)}" ${o === t.vad ? "selected" : ""}>${esc(VAD_RU[o] || o)}</option>`).join("");
+}
+async function loadTiming() { try { showTiming(await api("/api/timing")); } catch (e) { $("#tnote").textContent = e.message; } }
+async function setTiming(change, msg) {
+  hud(change.vad ? "Сохраняю…" : "Перезапускаю колонку…", 0);
+  try { showTiming(await api("/api/timing", change)); hud(msg, 1400); } catch (e) { hud("Ошибка: " + e.message, 4000); loadTiming(); }
+}
+$("#tdelay").oninput = e => { $("#tdelayv").textContent = parseFloat(e.target.value).toFixed(1) + " с"; };
+$("#tdelay").onchange = e => setTiming({delay: parseFloat(e.target.value)}, "Пауза " + parseFloat(e.target.value).toFixed(1) + " с");
+$("#tbeep").onchange = e => setTiming({beep: e.target.checked}, e.target.checked ? "Сигнал включён" : "Сигнал выключен");
+$("#tvad").onchange = e => setTiming({vad: e.target.value}, VAD_RU[e.target.value] || e.target.value);
 
 // ---------------- SSH ----------------
 let SSH = null;

@@ -1256,6 +1256,50 @@ def ssh_run(cmd, host=None, timeout=60):
 
 
 # --------------------------------------------------------------------------
+# Speaker timing: pause before the follow-up beep, the beep itself, end-of-speech detection
+# --------------------------------------------------------------------------
+
+TIMING_CONF = "/etc/systemd/system/linux-voice-assistant.service.d/timing.conf"
+TIMING_DEFAULTS = {"delay": 1.5, "beep": True}  # what the Jarvis patch of LVA uses when nothing is set
+VAD_ENTITY = "select.jarvis_salon_finished_speaking_detection_2"
+
+
+def timing_info():
+    res = ssh_run("systemctl show linux-voice-assistant -p Environment --value", timeout=15)
+    if res["rc"] != 0:
+        raise RuntimeError("колонка не отвечает: " + (res["stderr"].strip().splitlines() or ["?"])[-1])
+    env = dict(x.split("=", 1) for x in shlex.split(res["stdout"]) if "=" in x)
+    out = {"delay": float(env.get("CONTINUE_CONVERSATION_DELAY", TIMING_DEFAULTS["delay"])),
+           "beep": env.get("ENABLE_CONTINUE_CONVERSATION_SOUND", "1") != "0"}
+    try:
+        vad = CORE.rest("GET", f"/states/{VAD_ENTITY}")
+        out["vad"] = vad.get("state")
+        out["vad_options"] = (vad.get("attributes") or {}).get("options") or []
+    except Exception:  # pylint: disable=broad-except
+        out["vad"], out["vad_options"] = None, []
+    return out
+
+
+def timing_set(body):
+    need_ha()
+    if "vad" in body and body["vad"]:
+        HA.call_service("select", "select_option", {"option": body["vad"]}, {"entity_id": VAD_ENTITY})
+    if "delay" in body or "beep" in body:
+        cur = timing_info()
+        delay = round(max(0.0, min(float(body.get("delay", cur["delay"])), 5.0)), 2)
+        beep = bool(body.get("beep", cur["beep"]))
+        conf = ("[Service]\n# Задаётся из приложения «Джарвис» → Голос → Паузы колонки\n"
+                f"Environment=CONTINUE_CONVERSATION_DELAY={delay}\n"
+                f"Environment=ENABLE_CONTINUE_CONVERSATION_SOUND={1 if beep else 0}\n")
+        cmd = (f"printf %s {shlex.quote(conf)} | sudo tee {TIMING_CONF} >/dev/null && sudo systemctl daemon-reload "
+               "&& sudo systemctl restart linux-voice-assistant && sleep 3 && systemctl is-active linux-voice-assistant")
+        res = ssh_run(cmd, timeout=60)
+        if res["rc"] != 0:
+            raise RuntimeError("не сохранилось на колонке: " + (res["stderr"].strip() or res["stdout"].strip())[-200:])
+    return timing_info()
+
+
+# --------------------------------------------------------------------------
 # HTTP (ingress UI)
 # --------------------------------------------------------------------------
 
@@ -1308,6 +1352,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, ssh_info())
             if path == "/api/guard":
                 return self._send(200, guard_info())
+            if path == "/api/timing":
+                return self._send(200, timing_info())
             if path == "/api/core":
                 need_ha()
                 return self._send(200, CORE.overview())
@@ -1326,6 +1372,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, saved)
             if path == "/api/guard":
                 return self._send(200, guard_set(body))
+            if path == "/api/timing":
+                return self._send(200, timing_set(body))
             if path == "/api/ssh/run":
                 if self.client_address[0] not in INGRESS_IPS:
                     return self._send(403, {"error": "только через Home Assistant"})
