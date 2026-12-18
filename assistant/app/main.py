@@ -4,7 +4,9 @@ and the "think hard" bridge to a smarter AI task with web search.
 Standard library only. Runs behind HA ingress; talks to HA over the Supervisor WebSocket.
 """
 
+import base64
 import copy
+import hashlib
 import datetime
 import json
 import logging
@@ -68,6 +70,7 @@ DEFAULT_SETTINGS = {
     "tv": {"entity": "", "base_url": "", "shopping": "todo.shopping_list", "notify": "all"},
     "ssh": {"host": "jarvis-salon@192.168.68.114"},
     "sats": {},
+    "watches": {},
 }
 DAY_NAMES = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
@@ -1262,6 +1265,162 @@ def ssh_run(cmd, host=None, timeout=60, device=None):
 
 
 # --------------------------------------------------------------------------
+# Watches: the salon speaker hears Apple Watches over Bluetooth (Theengs Gateway with each watch's key).
+# Every watch is an MQTT sensor «<name> — сигнал в салоне»; the helper on the speaker does the Bluetooth part,
+# and the watch's key never leaves the speaker.
+# --------------------------------------------------------------------------
+
+WATCH_HELPER = os.path.join(os.path.dirname(__file__), "watch_helper.py")
+WATCH_PREFIX = "jarvis_watch_"
+WATCH_SUFFIX = " — сигнал в салоне"
+WATCH_DEVICE = {"identifiers": ["jarvis_salon_ble"], "name": "Колонка Салон — Bluetooth",
+                "manufacturer": "Theengs", "model": "Theengs Gateway on Pi 4"}
+_TRANSLIT = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+                     ["a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "i", "k", "l", "m", "n", "o", "p", "r", "s", "t",
+                      "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "iu", "ia"]))
+
+
+def _watch_host():
+    """The scanner runs on the salon speaker."""
+    try:
+        for x in sat_list():
+            if "salon" in x["satellite"] and x.get("ssh"):
+                return x["ssh"]
+    except Exception:  # pylint: disable=broad-except
+        pass
+    return None
+
+
+def watch_helper(args, timeout=60):
+    """Copy the helper to the speaker when it changed, run it with sudo, return its JSON answer."""
+    with open(WATCH_HELPER, "rb") as fh:
+        code = fh.read()
+    digest = hashlib.sha1(code).hexdigest()[:12]
+    cmd = ("f=~/.jarvis-watch.py; grep -qx " + digest + " $f.sha 2>/dev/null || { echo " +
+           base64.b64encode(code).decode() + " | base64 -d > $f && chmod 700 $f && echo " + digest +
+           " > $f.sha; }; sudo -n python3 $f " + args)
+    res = ssh_run(cmd, _watch_host(), timeout)
+    lines = [x for x in res["stdout"].strip().splitlines() if x.startswith("{")]
+    if res["rc"] != 0 or not lines:
+        raise RuntimeError("колонка не ответила: " + (res["stderr"].strip().splitlines() or [str(res["rc"])])[-1][:200])
+    data = json.loads(lines[-1])
+    if data.get("error") and set(data) == {"error"}:
+        raise RuntimeError(data["error"])
+    return data
+
+
+def _watch_entities():
+    reg = HA.request({"type": "config/entity_registry/list"})
+    return [e for e in reg if e.get("platform") == "mqtt" and str(e.get("unique_id") or "").startswith(WATCH_PREFIX)]
+
+
+def _slug(text):
+    s = "".join(_TRANSLIT.get(c, c) for c in (text or "").lower())
+    return re.sub(r"[^a-z0-9]+", "_", s).strip("_") or "watch"
+
+
+def watches_info(with_speaker=True):
+    need_ha()
+    sts = {s["entity_id"]: s for s in states()}
+    meta = get_settings().get("watches") or {}
+    watches = []
+    for e in _watch_entities():
+        st = sts.get(e["entity_id"]) or {}
+        name = (e.get("name") or e.get("original_name") or e["entity_id"]).replace(WATCH_SUFFIX, "")
+        state = st.get("state")
+        heard = state not in (None, "unavailable", "unknown")
+        watches.append({"unique_id": e["unique_id"], "entity_id": e["entity_id"], "name": name,
+                        "owner": (meta.get(e["unique_id"]) or {}).get("owner", ""),
+                        "rssi": int(float(state)) if heard else None, "heard": heard,
+                        "changed": st.get("last_changed"), "disabled": bool(e.get("disabled_by"))})
+    people = [{"id": s["entity_id"], "name": s["attributes"].get("friendly_name") or s["entity_id"]}
+              for s in sts.values() if s["entity_id"].startswith("person.")]
+    out = {"watches": watches, "people": sorted(people, key=lambda x: x["name"])}
+    if with_speaker:
+        try:
+            out.update(watch_helper("info", timeout=30))
+        except Exception as exc:  # pylint: disable=broad-except
+            out["speaker_error"] = str(exc)
+    return out
+
+
+def watch_set(body):
+    uid = str(body.get("unique_id") or "")
+    if not uid.startswith(WATCH_PREFIX):
+        raise ValueError("какие часы?")
+    meta = dict(get_settings().get("watches") or {})
+    meta[uid] = {**meta.get(uid, {}), "owner": str(body.get("owner") or "")}
+    save_settings({"watches": meta})
+    return watches_info(with_speaker=False)
+
+
+def watch_scan(on):
+    need_ha()
+    return {"scan": watch_helper("scan on" if on else "scan off")}
+
+
+def _known_watch_topics():
+    topics = {}
+    devices = {e.get("device_id") for e in _watch_entities() if e.get("device_id")}
+    for dev in devices:
+        try:
+            info = HA.request({"type": "mqtt/device/debug_info", "device_id": dev})
+        except Exception:  # pylint: disable=broad-except
+            continue
+        for ent in info.get("entities", []):
+            topic = ((ent.get("discovery_data") or {}).get("payload") or {}).get("state_topic")
+            if topic:
+                topics[topic] = ent.get("entity_id")
+    return topics
+
+
+def watch_pair(body):
+    need_ha()
+    action = body.get("action")
+    if action == "start":
+        return watch_helper("pair start", timeout=40)
+    if action == "status":
+        return watch_helper("pair status", timeout=30)
+    if action == "cancel":
+        return watch_helper("pair cancel", timeout=60)
+    if action == "code":
+        code = re.sub(r"\D", "", str(body.get("code") or ""))
+        if not 4 <= len(code) <= 6:
+            raise ValueError("код — это цифры с часов")
+        return watch_helper("pair code " + code, timeout=30)
+    if action != "finish":
+        raise ValueError("неизвестный шаг")
+    name = str(body.get("name") or "").strip()[:40]
+    owner = str(body.get("owner") or "")
+    if not name:
+        raise ValueError("как назвать часы?")
+    res = watch_helper("pair finish", timeout=90)
+    if not res.get("ok"):
+        raise RuntimeError(res.get("error") or "не получилось")
+    topic = "home/TheengsGateway/BTtoMQTT/" + res["id"]
+    known = _known_watch_topics()
+    if topic in known:
+        return {"ok": True, "existing": known[topic], "info": watches_info(with_speaker=False)}
+    used = {e["unique_id"] for e in _watch_entities()}
+    base = _slug(owner.split(".", 1)[1] if owner.startswith("person.") else name)
+    slug, n = base, 2
+    while f"{WATCH_PREFIX}{slug}_rssi_salon" in used:
+        slug, n = f"{base}_{n}", n + 1
+    uid = f"{WATCH_PREFIX}{slug}_rssi_salon"
+    cfg = {"name": name + WATCH_SUFFIX, "unique_id": uid, "object_id": f"chasy_{slug}_signal_salon",
+           "state_topic": topic, "value_template": "{{ value_json.rssi }}", "unit_of_measurement": "dBm",
+           "device_class": "signal_strength", "state_class": "measurement", "expire_after": 90, "icon": "mdi:watch",
+           "device": WATCH_DEVICE}
+    HA.call_service("mqtt", "publish", {"topic": f"homeassistant/sensor/{uid}/config",
+                                        "payload": json.dumps(cfg, ensure_ascii=False), "retain": True})
+    meta = dict(get_settings().get("watches") or {})
+    meta[uid] = {"owner": owner}
+    save_settings({"watches": meta})
+    time.sleep(2)
+    return {"ok": True, "added": uid, "info": watches_info(with_speaker=False)}
+
+
+# --------------------------------------------------------------------------
 # Per-satellite settings: SSH address, TV in the same room and whether to mute it while listening
 # --------------------------------------------------------------------------
 
@@ -1590,6 +1749,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, ssh_info())
             if path == "/api/guard":
                 return self._send(200, guard_info())
+            if path == "/api/watches":
+                return self._send(200, watches_info())
             if path == "/api/sats":
                 return self._send(200, {"sats": sat_list(), "tvs": tv_options(), "actions": button_actions(),
                                         "buttons": BUTTON_NAMES, "gestures": GESTURE_NAMES, "last_press": _last_press})
@@ -1611,6 +1772,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, saved)
             if path == "/api/guard":
                 return self._send(200, guard_set(body))
+            if path == "/api/watches":
+                return self._send(200, watch_set(body))
+            if path == "/api/watches/scan":
+                return self._send(200, watch_scan(bool(body.get("on"))))
+            if path == "/api/watches/pair":
+                return self._send(200, watch_pair(body))
             if path == "/api/timing":
                 if body.get("read"):
                     return self._send(200, timing_info(body.get("device")))

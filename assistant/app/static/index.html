@@ -253,6 +253,15 @@
     </div>
     <div class="ftr">Чьи телефоны учитываются — панель «Дом» → «Охрана» → «Телефоны семьи». Пульт, брелок и Smart Life работают как обычно.</div>
 
+    <div class="hdr">Часы</div>
+    <div class="group" id="wlist"><div class="row"><div class="body s">Загружаю…</div></div></div>
+    <div class="ftr">Колонка в салоне слышит Apple Watch по Bluetooth: чем ближе часы, тем сильнее сигнал (около −60 рядом с колонкой, −90 и ниже за стеной). Это заготовка, чтобы Джарвис знал, кто в какой комнате. Хозяин часов — для будущего «кто где».</div>
+    <div class="group" style="margin-top:14px">
+      <div class="row"><div class="body">Искать часы на колонке<div class="s" id="wscan">…</div></div><input type="checkbox" class="sw" id="wscanon"></div>
+    </div>
+    <div class="ftr">Поиск постоянно слушает эфир и занимает около 12% процессора колонки. Выключен — сигнал часов не обновляется. Состояние сохраняется и после перезагрузки колонки.</div>
+    <div class="btnrow"><button class="btn" id="waddbtn">Добавить часы</button></div>
+
     <div class="hdr">Голос</div>
     <div class="group">
       <div class="row"><label class="k">Колонка</label><select class="val" data-k="voice.speaker" id="speaker"></select></div>
@@ -387,7 +396,7 @@ $$(".tabbar button").forEach(b => b.onclick = () => {
   $$("main section").forEach(s => s.classList.toggle("on", s.id === b.dataset.tab));
   $("#title").textContent = TITLES[b.dataset.tab]; scrollTo(0, 0);
   if (b.dataset.tab === "home") loadHome();
-  if (b.dataset.tab === "settings") loadGuard();
+  if (b.dataset.tab === "settings") { loadGuard(); loadWatches(); }
   if (b.dataset.tab === "core") { loadCore(); loadDict(); }
   if (b.dataset.tab === "sats") { loadCore(); loadSsh(); }
 });
@@ -590,6 +599,114 @@ async function setGuard(change, msg) {
 $("#gstavit").onchange = e => setGuard({stavit: e.target.checked}, e.target.checked ? "Автопостановка включена" : "Автопостановка выключена");
 $("#gsnimaet").onchange = e => setGuard({snimaet: e.target.checked}, e.target.checked ? "Автоснятие включено" : "Автоснятие выключено");
 $("#gmin").onchange = e => { const v = parseInt(e.target.value, 10); if (v >= 1 && v <= 60) setGuard({minutes: v}, "Через " + v + " мин"); else loadGuard(); };
+
+// ---------------- Часы ----------------
+let W = null, wPoll = null;
+const wAgo = t => { if (!t) return ""; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? "только что" : m < 60 ? m + " мин назад" : m < 1440 ? Math.round(m / 60) + " ч назад" : new Date(t).toLocaleDateString("ru", {day: "numeric", month: "short"}); };
+function wSignal(x) {
+  if (x.heard) return `сигнал ${x.rssi} dBm · ${x.rssi >= -75 ? "рядом с колонкой" : x.rssi >= -88 ? "недалеко" : "далеко"}`;
+  return "сейчас не слышно" + (x.changed ? " · с " + new Date(x.changed).toLocaleString("ru", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "");
+}
+function showWatches(w) {
+  W = {...(W || {}), ...w};
+  const people = W.people || [];
+  const ownerSel = x => `<select class="val" data-wowner="${esc(x.unique_id)}" style="flex:none;max-width:42%"><option value="">чьи?</option>${people.map(p => `<option value="${esc(p.id)}" ${p.id === x.owner ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>`;
+  $("#wlist").innerHTML = (W.watches || []).map(x => `<div class="row"><div class="body"><div class="t">⌚ ${esc(x.name)}</div><div class="s">${esc(wSignal(x))}</div></div>${ownerSel(x)}</div>`).join("")
+    || `<div class="row"><div class="body s">Часов пока нет</div></div>`;
+  $$("[data-wowner]").forEach(el => el.onchange = async () => {
+    try { showWatches(await api("/api/watches", {unique_id: el.dataset.wowner, owner: el.value})); hud("Сохранено", 900); } catch (e) { hud("Ошибка: " + e.message, 3000); }
+  });
+  const sc = W.scan;
+  if (sc) {
+    $("#wscanon").checked = sc.active; $("#wscanon").disabled = false;
+    $("#wscan").textContent = !sc.installed ? "сканер на колонке не установлен" : sc.active ? "включён" : sc.enabled ? "выключен до перезагрузки колонки" : "выключен";
+  } else if (W.speaker_error) { $("#wscan").textContent = "колонка не отвечает: " + W.speaker_error; $("#wscanon").disabled = true; }
+}
+async function loadWatches() { try { showWatches(await api("/api/watches")); } catch (e) { $("#wlist").innerHTML = `<div class="row"><div class="body s">${esc(e.message)}</div></div>`; } }
+$("#wscanon").onchange = async e => {
+  const on = e.target.checked; hud(on ? "Включаю поиск…" : "Выключаю поиск…", 0);
+  try { showWatches(await api("/api/watches/scan", {on})); hud(on ? "Поиск часов включён" : "Поиск часов выключен", 1400); } catch (err) { hud("Ошибка: " + err.message, 4000); loadWatches(); }
+};
+const W_PHASE = {opening: "Открываю…", waiting: "Колонка ждёт часы", connected: "Часы подключились, создаю пару…", code: "Часы показали код — введите его ниже",
+  paired: "Пара создана, достаю ключ…", ready: "Ключ получен — можно сохранять", failed: "Пара не создалась. Нажмите «Jarvis HR» на часах ещё раз",
+  timeout: "Время вышло, окно закрыто", closed: "Окно закрыто", saved: "Сохранено", idle: "Окно закрыто"};
+function wSheet(inner) {
+  let m = $("#wmodal");
+  if (!m) { m = document.createElement("div"); m.id = "wmodal"; m.className = "modal"; document.body.appendChild(m); }
+  m.innerHTML = `<div class="sheet"><div class="grab"></div>${inner}</div>`; return m;
+}
+function wClose() { clearInterval(wPoll); wPoll = null; const m = $("#wmodal"); if (m) m.remove(); loadWatches(); }
+$("#waddbtn").onclick = () => {
+  const people = (W && W.people) || [];
+  wSheet(`<div class="nav"><button class="link" id="wx">Отмена</button><b>Новые часы</b><button class="link" id="wgo">Далее</button></div>
+    <div class="fld"><div class="fl"><span>Чьи часы</span></div><select id="wown"><option value="">—</option>${people.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></div>
+    <div class="fld"><div class="fl"><span>Название</span></div><input type="text" id="wname" placeholder="Часы Яны"></div>
+    <div class="hdr">Как это будет</div>
+    <div class="card"><ol class="steps">
+      <li>Нажмёте «Далее» — колонка на 10 минут станет видна часам как пульсометр «Jarvis HR».</li>
+      <li>На часах: <b>Настройки → Bluetooth</b>, внизу в «Устройства здоровья» нажать <b>Jarvis HR</b>.</li>
+      <li>Часы покажут код — ввести его здесь. Если просят подтвердить — «Создать пару».</li>
+      <li>Нажмёте «Сохранить» — колонка запомнит ключ часов и сразу удалит пару.</li>
+      <li>На часах забыть «Jarvis HR» (или «jarvis-salon»), чтобы они не пытались подключаться.</li>
+    </ol></div>
+    <div class="ftr">Часы должны быть в салоне, рядом с колонкой. Ключ часов остаётся только на колонке.</div>`);
+  $("#wown").onchange = e => { const p = people.find(x => x.id === e.target.value); if (p && !$("#wname").value) $("#wname").value = "Часы " + p.name; };
+  $("#wx").onclick = wClose;
+  $("#wgo").onclick = async () => {
+    const name = $("#wname").value.trim(), owner = $("#wown").value;
+    if (!name) { hud("Как назвать часы?", 1500); return; }
+    hud("Открываю окно на колонке…", 0);
+    try { const st = await api("/api/watches/pair", {action: "start"}); $("#hud").classList.remove("show"); wPairing(name, owner, st); }
+    catch (e) { hud("Ошибка: " + e.message, 4000); }
+  };
+};
+function wPairing(name, owner, st) {
+  wSheet(`<div class="nav"><button class="link" id="wx">Отмена</button><b>${esc(name)}</b><button class="link" id="wfin" disabled style="opacity:.35">Сохранить</button></div>
+    <div class="group"><div class="row"><span class="spin" id="wspin"></span><div class="body"><div class="t" id="wph">…</div><div class="s" id="wleft"></div></div></div></div>
+    <div class="hdr">На часах</div>
+    <div class="card"><ol class="steps">
+      <li><b>Настройки → Bluetooth</b>, внизу «Устройства здоровья» → <b>Jarvis HR</b>.</li>
+      <li>Если часы показали код — введите его сюда:</li>
+    </ol>
+    <div class="ask" style="margin-top:8px"><input id="wcode" inputmode="numeric" maxlength="6" placeholder="6 цифр с часов" style="flex:1;border:0;background:none;outline:none;font:inherit;color:inherit;font-size:20px;letter-spacing:.15em">
+      <button class="btn primary" id="wsend" style="flex:none;padding:8px 16px">Ввести</button></div>
+    <ol class="steps" start="3"><li>Если просят подтвердить — «Создать пару».</li></ol></div>
+    <div class="ftr">Не находит «Jarvis HR»? Выключите и включите Bluetooth на часах. Код действует около 30 секунд — вводите сразу.</div>`);
+  const fin = $("#wfin");
+  const show = s => {
+    $("#wph").textContent = W_PHASE[s.phase] || s.phase;
+    $("#wleft").textContent = s.open ? "окно открыто ещё " + Math.floor(s.left / 60) + ":" + String(s.left % 60).padStart(2, "0") : "";
+    const ready = s.phase === "ready" || (s.found || []).some(f => f.key);
+    fin.disabled = !ready; fin.style.opacity = ready ? 1 : .35;
+    $("#wspin").style.visibility = s.open && !ready ? "visible" : "hidden";
+    if (s.phase === "code") $("#wcode").focus();
+    if (!s.open && !ready) { clearInterval(wPoll); wPoll = null; }
+  };
+  show(st);
+  clearInterval(wPoll);
+  wPoll = setInterval(async () => { try { show(await api("/api/watches/pair", {action: "status"})); } catch (e) { $("#wleft").textContent = e.message; } }, 3000);
+  $("#wsend").onclick = async () => {
+    const code = $("#wcode").value.replace(/\D/g, ""); if (code.length < 4) { hud("Введите цифры с часов", 1500); return; }
+    hud("Ввожу код…", 0);
+    try { show(await api("/api/watches/pair", {action: "code", code})); $("#wcode").value = ""; hud("Код введён", 1200); } catch (e) { hud("Ошибка: " + e.message, 4000); }
+  };
+  $("#wx").onclick = async () => { clearInterval(wPoll); hud("Закрываю окно…", 0); try { await api("/api/watches/pair", {action: "cancel"}); hud("Отменено", 1000); } catch (e) { hud("Ошибка: " + e.message, 3000); } wClose(); };
+  fin.onclick = async () => {
+    if (fin.disabled) return;
+    clearInterval(wPoll); hud("Сохраняю часы…", 0);
+    try {
+      const r = await api("/api/watches/pair", {action: "finish", name, owner});
+      $("#hud").classList.remove("show");
+      if (r.info) showWatches(r.info);
+      wSheet(`<div class="nav"><span></span><b>Готово</b><button class="link" id="wok">Закрыть</button></div>
+        <div class="card"><div class="ttl">${r.existing ? "Эти часы уже были в списке — ключ обновлён" : "«" + esc(name) + "» добавлены"}</div>
+        <ol class="steps"><li>Колонка запомнила ключ и уже удалила пару с часами.</li>
+        <li><b>Последний шаг на часах:</b> Настройки → Bluetooth → (i) у «Jarvis HR» или «jarvis-salon» → <b>Забыть устройство</b>.</li>
+        <li>Сигнал появится в списке «Часы», ${W && W.scan && W.scan.active ? "через минуту" : "когда включите «Искать часы на колонке»"}.</li></ol></div>`);
+      $("#wok").onclick = wClose;
+    } catch (e) { hud("Ошибка: " + e.message, 5000); wPoll = setInterval(async () => { try { show(await api("/api/watches/pair", {action: "status"})); } catch (_) {} }, 3000); }
+  };
+}
 
 // ---------------- Паузы колонки ----------------
 const VAD_RU = {aggressive: "Быстро", default: "Обычно", relaxed: "Подольше"};
